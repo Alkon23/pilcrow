@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>pilcrow</title>
+  </head>
+  <body>
+    <header class="toolbar" aria-label="Editor commands">
+      <div id="file-actions">
+        <button id="file-toggle" type="button" aria-controls="file-menu" aria-expanded="false">File</button>
+        <div id="file-menu" role="group" aria-label="File commands" hidden>
+          <button id="new" type="button" title="Ctrl+N">New</button>
+          <button id="open" type="button" title="Ctrl+O">Open…</button>
+          <button id="save" type="button" title="Ctrl+S" disabled>Save</button>
+          <button id="save-as" type="button" title="Ctrl+Shift+S" disabled>Save as…</button>
+        </div>
+      </div>
+      <button id="find" type="button" title="Ctrl+F" disabled>Find</button>
+      <button id="settings" type="button">Settings</button>
+      <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Preview</button>
+    </header>
+    <nav class="tabs-bar" aria-label="Open documents">
+      <div id="tabs" role="tablist" aria-label="Documents"></div>
+      <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
+    </nav>
+    <main id="workspace">
+      <div id="editor-pane" role="tabpanel" aria-label="Editor">
+        <div id="editor"></div>
+        <section id="placeholder" aria-live="polite">
+          <p id="placeholder-message">Opening pilcrow…</p>
+          <button id="retry" type="button" hidden>Try again</button>
+        </section>
+      </div>
+      <div id="preview-divider" role="separator" aria-label="Resize Markdown preview" aria-controls="preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
+      <section id="preview" aria-label="Markdown preview" hidden>
+        <div class="preview-label">Markdown preview</div>
+        <article id="preview-body"></article>
+      </section>
+    </main>
+    <footer class="status">
+      <div id="status-message" role="status" title=""></div>
+      <span id="position"></span>
+      <label class="sr-only" for="language">Document language</label>
+      <select id="language" disabled></select>
+      <label class="sr-only" for="indentation">Indentation for this language</label>
+      <select id="indentation" title="Indentation for this language" disabled>
+        <option value="tab">Tab</option>
+        <option value="2" selected>2 spaces</option>
+        <option value="4">4 spaces</option>
+      </select>
+    </footer>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form id="settings-form">
+        <h1 id="settings-title">Settings</h1>
+        <label class="toggle-row">
+          <span><strong>Auto-update</strong><small>Check for new releases in the background.</small></span>
+          <input id="auto-update" type="checkbox">
+        </label>
+        <label class="toggle-row">
+          <span><strong>Auto-save</strong><small>Save edits to named files after a brief pause.</small></span>
+          <input id="auto-save" type="checkbox">
+        </label>
+        <label class="toggle-row">
+          <span><strong>Wrap long lines</strong><small>Wrap text on screen without changing the file.</small></span>
+          <input id="line-wrapping" type="checkbox">
+        </label>
+        <label class="field" for="draft-folder">
+          <strong>Draft folder</strong>
+          <input id="draft-folder" required aria-describedby="draft-hint" autocomplete="off">
+          <small id="draft-hint">Relative to ~/.pilcrow. Open drafts stay in their original folder.</small>
+        </label>
+        <p id="settings-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="edit-theme" type="button">Edit theme…</button>
+          <button id="edit-shortcuts" type="button">Shortcuts…</button>
+          <button id="check-updates" type="button">Check for updates</button>
+          <span class="spacer"></span>
+          <button id="cancel-settings" type="button">Cancel</button>
+          <button class="primary" type="submit">Save settings</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="shortcuts-dialog" aria-labelledby="shortcuts-title">
+      <form id="shortcuts-form">
+        <h1 id="shortcuts-title">Shortcuts</h1>
+        <p class="muted">Use keys like Ctrl+S or Shift+F3. Separate alternatives with spaces; leave a field blank to unbind it.</p>
+        <div id="shortcut-rows" class="shortcut-rows"></div>
+        <p id="shortcuts-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="reset-shortcuts" type="button">Reset defaults</button>
+          <span class="spacer"></span>
+          <button id="cancel-shortcuts" type="button">Cancel</button>
+          <button class="primary" type="submit">Save shortcuts</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="theme-dialog" aria-labelledby="theme-title">
+      <form id="theme-form">
+        <div class="dialog-heading">
+          <h1 id="theme-title">Theme editor</h1>
+          <label for="theme-mode" class="sr-only">Appearance to edit</label>
+          <select id="theme-mode"><option value="light">Light</option><option value="dark">Dark</option></select>
+        </div>
+        <p class="muted">Preview changes live. pilcrow follows Windows appearance.</p>
+        <div id="theme-colors" class="theme-colors"></div>
+        <p id="theme-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="theme-reset" type="button">Reset this theme</button>
+          <span class="spacer"></span>
+          <button id="theme-cancel" type="button">Cancel</button>
+          <button class="primary" type="submit">Save theme</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="question-dialog" aria-labelledby="question-title" aria-describedby="question-text">
+      <h1 id="question-title"></h1>
+      <p id="question-text"></p>
+      <div id="question-buttons" class="dialog-actions"></div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

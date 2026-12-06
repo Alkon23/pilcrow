@@ -1,0 +1,447 @@
+import { invoke } from "@tauri-apps/api/core";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import type { EditorState } from "@codemirror/state";
+import { detectLanguage, isLanguage, type LanguageId } from "./languages";
+
+type Draft = { kind: "draft"; folder: string };
+type NamedFile = { kind: "file"; path: string };
+type Backing = Draft | NamedFile;
+type Entry = { id: string; label: string; language?: LanguageId; backing: Backing };
+type TextFormat = {
+  encoding: "utf8" | "utf8Bom" | "utf16Le" | "utf16Be";
+  lineEnding: "lf" | "crlf" | "cr";
+};
+type Recovery = { path: string; text: string; format: TextFormat; fingerprint: string | null };
+type OpenedText = Recovery & { fingerprint: string };
+type WriteResult = { status: "saved"; fingerprint: string } | { status: "changed" };
+type Session = { version: 1; tabs: Entry[]; activeId: string | null };
+export type Indentation = "tab" | "2" | "4";
+export type Config = {
+  version: 1;
+  autoUpdate: boolean;
+  autoSave: boolean;
+  draftFolder: string;
+  lineWrapping: boolean;
+  indentationByLanguage: Record<string, unknown>;
+  [key: string]: unknown;
+};
+export type Tab = {
+  entry: Entry;
+  state: EditorState | null;
+  error: string | null;
+  preview: boolean;
+  revision: number;
+  savedRevision: number;
+  backupRevision: number;
+  fingerprint: string | null;
+  format: TextFormat;
+  conflict: boolean;
+  backupTimer?: number;
+  autoSaveTimer?: number;
+};
+export type Choice = { label: string; value: string; primary?: boolean };
+type Hooks = {
+  makeState(text: string): EditorState;
+  changed(): void;
+  notify(message: string, error?: boolean): void;
+  ask(title: string, detail: string, choices: Choice[]): Promise<string>;
+};
+
+const defaultFormat: TextFormat = { encoding: "utf8", lineEnding: "lf" };
+const defaultConfig: Config = {
+  version: 1, autoUpdate: true, autoSave: false, draftFolder: "drafts", indentationByLanguage: {}, lineWrapping: false,
+};
+const validId = /^[a-f\d-]{36}$/i;
+const pathName = (path: string) => path.split(/[\\/]/).at(-1) || path;
+const pathKey = (path: string) => path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
+
+export function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+function readConfig(value: unknown): Config {
+  const config = record(value);
+  return {
+    ...config,
+    version: 1,
+    autoSave: config.autoSave === true,
+    autoUpdate: config.autoUpdate !== false,
+    lineWrapping: config.lineWrapping === true,
+    draftFolder: typeof config.draftFolder === "string" && config.draftFolder ? config.draftFolder : defaultConfig.draftFolder,
+    indentationByLanguage: record(config.indentationByLanguage),
+  };
+}
+
+function readSession(value: unknown): Session {
+  const data = record(value);
+  const ids = new Set<string>();
+  const tabs: Entry[] = [];
+  for (const raw of Array.isArray(data.tabs) ? data.tabs : []) {
+    const { id, label, language } = record(raw);
+    const { kind, folder, path } = record(record(raw).backing);
+    if (typeof id !== "string" || !validId.test(id) || ids.has(id) || typeof label !== "string") continue;
+    let backing: Backing;
+    if (kind === "draft" && typeof folder === "string") backing = { kind, folder };
+    else if (kind === "file" && typeof path === "string") backing = { kind, path };
+    else continue;
+    ids.add(id);
+    tabs.push({ id, label, backing, language: isLanguage(language) ? language : undefined });
+  }
+  return { version: 1, tabs, activeId: typeof data.activeId === "string" ? data.activeId : null };
+}
+
+function makeTab(entry: Entry): Tab {
+  return {
+    entry, state: null, error: null, preview: false,
+    revision: 0, savedRevision: 0, backupRevision: 0,
+    fingerprint: null, format: defaultFormat, conflict: false,
+  };
+}
+
+function draft(tab: Tab, operation: "read" | "write" | "delete", text?: string) {
+  const { id, backing } = tab.entry;
+  if (backing.kind !== "draft") throw new Error("This document is no longer a draft.");
+  return invoke<string | null>("draft", { id, folder: backing.folder, operation, text });
+}
+
+function recovery(id: string, operation: "read" | "write" | "delete", data?: Recovery) {
+  return invoke<Recovery | null>("recovery", { id, operation, data });
+}
+
+export function hasChanges(tab: Tab): boolean {
+  return tab.entry.backing.kind === "draft"
+    ? Boolean(tab.state?.doc.length)
+    : tab.revision !== tab.savedRevision;
+}
+
+export function languageOf(tab: Tab): LanguageId {
+  return tab.entry.language ?? detectLanguage(tab.entry.backing.kind === "file" ? tab.entry.backing.path : undefined);
+}
+
+export function isIndentation(value: unknown): value is Indentation {
+  return value === "tab" || value === "2" || value === "4";
+}
+
+export class Workspace {
+  tabs: Tab[] = [];
+  active: Tab | null = null;
+  config: Config = { ...defaultConfig };
+  private queue = Promise.resolve();
+  private canWriteSession = true;
+
+  constructor(private readonly hooks: Hooks) {}
+
+  run(job: () => Promise<unknown>): Promise<void> {
+    const next = this.queue.then(async () => { await job(); });
+    this.queue = next.catch((error: unknown) => this.hooks.notify(String(error), true));
+    return this.queue;
+  }
+
+  async initialize(applyTheme: (theme: unknown) => void, applyShortcuts: (shortcuts: unknown) => void, launchPaths: Promise<string[]>): Promise<void> {
+    const data = await invoke<{ config: unknown; session: unknown; theme: unknown; shortcuts: unknown; notices: string[] }>("load_workspace");
+    this.config = readConfig(data.config);
+    applyTheme(data.theme);
+    applyShortcuts(data.shortcuts);
+    this.canWriteSession = data.session !== null && record(data.session).version === 1;
+    const session = this.canWriteSession ? readSession(data.session) : readSession(null);
+    this.tabs = session.tabs.map(makeTab);
+    this.active = this.tabs.find((tab) => tab.entry.id === session.activeId) ?? this.tabs[0] ?? null;
+    this.hooks.changed();
+    const paths = await launchPaths;
+    if (paths.length && this.canWriteSession) await this.openFiles(paths);
+    if (this.active) await this.loadTab(this.active);
+    else if (this.canWriteSession) await this.newDraft();
+    if (!this.canWriteSession) this.hooks.notify("The existing session could not be read. Its file has been left in place.", true);
+    if (data.notices.length) this.hooks.notify(data.notices.join(" "), true);
+    this.hooks.changed();
+  }
+
+  private persist(entries = this.tabs.map(({ entry }) => entry), active = this.active) {
+    if (!this.canWriteSession) throw new Error("The existing session cannot be replaced. Check ~/.pilcrow/session.json.");
+    const data: Session = { version: 1, tabs: entries, activeId: active?.entry.id ?? null };
+    return invoke("save_workspace", { kind: "session", data });
+  }
+
+  private async append(tab: Tab): Promise<void> {
+    await this.persist([...this.tabs.map(({ entry }) => entry), tab.entry], tab);
+    this.tabs.push(tab);
+    this.active = tab;
+    this.hooks.changed();
+  }
+
+  async newDraft(): Promise<void> {
+    const existing = new Set(this.tabs.map(({ entry }) => entry.label));
+    let number = 1;
+    while (existing.has(`Untitled ${number}`)) number++;
+    const tab = makeTab({
+      id: crypto.randomUUID(),
+      label: `Untitled ${number}`,
+      backing: { kind: "draft", folder: this.config.draftFolder },
+    });
+    tab.state = this.hooks.makeState("");
+    await draft(tab, "write", "");
+    await this.append(tab);
+  }
+
+  async pickFiles(): Promise<void> {
+    const paths = await open({ multiple: true });
+    if (paths) await this.openFiles(paths);
+  }
+
+  async openFiles(paths: string[]): Promise<void> {
+    for (const path of paths) {
+      try {
+        const existing = this.findFile(path);
+        if (existing) {
+          await this.select(existing);
+          continue;
+        }
+        const file = await invoke<OpenedText>("open_text", { path });
+        const tab = makeTab({
+          id: crypto.randomUUID(), label: pathName(file.path), backing: { kind: "file", path: file.path },
+        });
+        this.setContents(tab, file);
+        await this.append(tab);
+      } catch (error) {
+        this.hooks.notify(String(error), true);
+      }
+    }
+  }
+
+  private findFile(path: string) {
+    return this.tabs.find(({ entry: { backing } }) => backing.kind === "file" && pathKey(backing.path) === pathKey(path));
+  }
+
+  async select(tab: Tab): Promise<void> {
+    if (!this.tabs.includes(tab)) return;
+    this.active = tab;
+    this.hooks.changed();
+    if (!tab.state && !tab.error) await this.loadTab(tab);
+    await this.persist();
+  }
+
+  async loadTab(tab: Tab): Promise<void> {
+    if (tab.state) return;
+    tab.error = null;
+    this.hooks.changed();
+    try {
+      const { backing, id } = tab.entry;
+      if (backing.kind === "draft") {
+        tab.state = this.hooks.makeState((await draft(tab, "read")) ?? "");
+        return;
+      }
+      const copy = await recovery(id, "read");
+      if (copy && copy.path === backing.path) {
+        let current: OpenedText | undefined;
+        try {
+          current = await invoke<OpenedText>("open_text", { path: backing.path });
+        } catch {
+          // A recovery copy remains usable if the original was removed or cannot be decoded.
+        }
+        if (current && current.text === copy.text) {
+          this.setContents(tab, current);
+          await this.removeRecord(tab);
+        } else {
+          this.setContents(tab, copy);
+          tab.revision = tab.backupRevision = 1;
+          tab.conflict = !current || current.fingerprint !== copy.fingerprint;
+          this.hooks.notify(`Recovered unsaved changes to ${tab.entry.label}.`);
+        }
+      } else {
+        this.setContents(tab, await invoke<OpenedText>("open_text", { path: backing.path }));
+      }
+      this.scheduleAutoSave(tab);
+    } catch (error) {
+      tab.error = String(error);
+    } finally {
+      this.hooks.changed();
+    }
+  }
+
+  private setContents(tab: Tab, data: Recovery): void {
+    tab.state = this.hooks.makeState(data.text);
+    tab.fingerprint = data.fingerprint;
+    tab.format = data.format;
+  }
+
+  edit(tab: Tab): void {
+    tab.revision++;
+    this.scheduleBackup(tab);
+    this.scheduleAutoSave(tab);
+  }
+
+  private scheduleBackup(tab: Tab): void {
+    if (tab.backupTimer !== undefined) return;
+    tab.backupTimer = window.setTimeout(() => {
+      tab.backupTimer = undefined;
+      void this.run(async () => { if (this.tabs.includes(tab)) await this.backup(tab); });
+    }, 250);
+  }
+
+  private scheduleAutoSave(tab: Tab): void {
+    window.clearTimeout(tab.autoSaveTimer);
+    if (!this.config.autoSave || tab.entry.backing.kind !== "file" || tab.conflict || !hasChanges(tab)) return;
+    tab.autoSaveTimer = window.setTimeout(() => {
+      void this.run(async () => {
+        if (this.config.autoSave && this.tabs.includes(tab) && tab.entry.backing.kind === "file" && !tab.conflict) {
+          await this.saveTab(tab, false, false);
+        }
+      });
+    }, 350);
+  }
+
+  private async backup(tab: Tab): Promise<void> {
+    if (!tab.state || tab.backupRevision === tab.revision) return;
+    const revision = tab.revision;
+    const text = tab.state.doc.toString();
+    const backing = tab.entry.backing;
+    if (backing.kind === "draft") await draft(tab, "write", text);
+    else if (hasChanges(tab)) {
+      await recovery(tab.entry.id, "write", { path: backing.path, text, format: tab.format, fingerprint: tab.fingerprint });
+    }
+    tab.backupRevision = revision;
+  }
+
+  async flush(): Promise<void> {
+    for (const tab of this.tabs) await this.backup(tab);
+    if (this.canWriteSession) await this.persist();
+  }
+
+  async saveConfig(config: Config): Promise<void> {
+    await invoke("validate_draft_folder", { folder: config.draftFolder });
+    await this.writeConfig(config);
+    for (const tab of this.tabs) this.scheduleAutoSave(tab);
+  }
+
+  indentationFor(language: LanguageId): Indentation {
+    const saved = this.config.indentationByLanguage[language];
+    return isIndentation(saved) ? saved : "2";
+  }
+
+  async setIndentation(language: LanguageId, indentation: Indentation): Promise<void> {
+    if (this.indentationFor(language) === indentation) return;
+    await this.writeConfig({
+      ...this.config,
+      indentationByLanguage: { ...this.config.indentationByLanguage, [language]: indentation },
+    });
+  }
+
+  private async writeConfig(config: Config): Promise<void> {
+    await invoke("save_workspace", { kind: "config", data: config });
+    this.config = config;
+  }
+
+  async setLanguage(tab: Tab, language?: LanguageId): Promise<void> {
+    const entry = { ...tab.entry, language };
+    await this.persist(this.tabs.map((item) => item === tab ? entry : item.entry));
+    tab.entry = entry;
+    this.hooks.changed();
+  }
+
+  async saveTab(tab: Tab, saveAs = false, interactive = true): Promise<boolean> {
+    if (!tab.state || !this.tabs.includes(tab)) return false;
+    const previous = tab.entry.backing;
+    const choosePath = saveAs || previous.kind === "draft";
+    if (!choosePath && !hasChanges(tab)) return true;
+    await this.backup(tab);
+    let path: string;
+    let expected: string | null;
+    if (choosePath) {
+      const selected = await save({ defaultPath: previous.kind === "file" ? previous.path : tab.entry.label });
+      if (!selected) return false;
+      const existing = this.findFile(selected);
+      if (existing && existing !== tab) throw new Error("That destination is already open in another tab.");
+      path = selected;
+      expected = existing === tab ? tab.fingerprint : await invoke<string | null>("inspect_text", { path });
+    } else {
+      path = previous.path;
+      expected = tab.fingerprint;
+    }
+    await this.backup(tab);
+    const revision = tab.revision;
+    const text = tab.state.doc.toString();
+    const write = (fingerprint: string | null) => invoke<WriteResult>("save_text", {
+      path, text, format: tab.format, expected: fingerprint,
+    });
+    let result = await write(expected);
+    if (result.status === "changed") {
+      if (previous.kind === "file" && pathKey(previous.path) === pathKey(path)) tab.conflict = true;
+      this.hooks.changed();
+      if (!interactive) {
+        this.hooks.notify(`${tab.entry.label} changed outside pilcrow. Your edits are in recovery; use File → Save to review.`, true);
+        return false;
+      }
+      const current = await invoke<string | null>("inspect_text", { path });
+      const choice = await this.hooks.ask(
+        "File changed on disk",
+        `${pathName(path)} was changed or removed outside pilcrow. Save a separate copy or confirm replacing the current file.`,
+        [{ label: "Keep editing", value: "cancel" }, { label: "Overwrite", value: "overwrite" }, { label: "Save as…", value: "save-as", primary: true }],
+      );
+      if (choice === "save-as") return this.saveTab(tab, true);
+      if (choice !== "overwrite") return false;
+      result = await write(current);
+      if (result.status === "changed") throw new Error("The destination changed again. Review it before retrying.");
+    }
+    if (choosePath) {
+      const oldTab = { ...tab };
+      const entry: Entry = { ...tab.entry, label: pathName(path), backing: { kind: "file", path } };
+      // Commit the new tab reference before deleting the original draft or recovery copy.
+      try {
+        await this.persist(this.tabs.map((item) => item === tab ? entry : item.entry));
+      } catch (error) {
+        throw new Error(`Saved ${path}, but could not update the session. The original tab was kept. ${error}`);
+      }
+      tab.entry = entry;
+      if (previous.kind === "draft") await this.removeRecord(oldTab);
+    }
+    tab.fingerprint = result.fingerprint;
+    tab.savedRevision = revision;
+    tab.conflict = false;
+    if (tab.revision === revision) await this.removeRecord(tab);
+    else {
+      tab.backupRevision = revision;
+      this.scheduleBackup(tab);
+      this.scheduleAutoSave(tab);
+    }
+    this.hooks.notify(`Saved ${tab.entry.label}`);
+    this.hooks.changed();
+    return true;
+  }
+
+  async closeTab(tab: Tab): Promise<void> {
+    if (!this.tabs.includes(tab)) return;
+    if (!tab.state && !tab.error) await this.loadTab(tab);
+    if (hasChanges(tab)) {
+      await this.backup(tab);
+      const choice = await this.hooks.ask(
+        `Close ${tab.entry.label}?`,
+        "This tab has unsaved changes.",
+        [{ label: "Cancel", value: "cancel" }, { label: "Discard", value: "discard" }, { label: "Save", value: "save", primary: true }],
+      );
+      if (choice === "cancel") return;
+      if (choice === "save" && (!(await this.saveTab(tab)) || hasChanges(tab))) return;
+    }
+    const remaining = this.tabs.filter((item) => item !== tab);
+    const index = this.tabs.indexOf(tab);
+    const next = this.active === tab ? remaining[index] ?? remaining[index - 1] ?? null : this.active;
+    await this.persist(remaining.map(({ entry }) => entry), next);
+    window.clearTimeout(tab.backupTimer);
+    window.clearTimeout(tab.autoSaveTimer);
+    this.tabs = remaining;
+    this.active = next;
+    if (tab.state) await this.removeRecord(tab);
+    this.hooks.changed();
+    if (next && !next.state && !next.error) await this.loadTab(next);
+  }
+
+  private async removeRecord(tab: Tab): Promise<void> {
+    try {
+      if (tab.entry.backing.kind === "draft") await draft(tab, "delete");
+      else await recovery(tab.entry.id, "delete");
+    } catch (error) {
+      this.hooks.notify(String(error), true);
+    }
+  }
+}

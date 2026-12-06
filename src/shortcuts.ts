@@ -1,0 +1,247 @@
+import * as commands from "@codemirror/commands";
+import * as search from "@codemirror/search";
+import type { Command, KeyBinding } from "@codemirror/view";
+import { invoke } from "@tauri-apps/api/core";
+
+type Binding = { key: string; scope: string; run: Command; preventDefault?: boolean; stopPropagation?: boolean };
+type Action = { id: string; label: string; bindings: Binding[] };
+type Overrides = Record<string, string[]>;
+type AppActions = Record<
+  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument",
+  Command
+>;
+
+const standardKeys = [
+  "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End",
+  "Enter", "Delete", "Backspace", "Insert", "Space", "Tab", "Escape",
+];
+const modifiers = ["Ctrl", "Alt", "Shift", "Meta"];
+const actionLabels: Record<string, string> = {
+  newFile: "New document", openFile: "Open files", saveFile: "Save", saveAs: "Save as",
+  closeTab: "Close document tab", nextTab: "Next tab", previousTab: "Previous tab",
+  tabRight: "Focus tab to the right", tabLeft: "Focus tab to the left",
+  insertIndentation: "Insert indentation", openSearchPanel: "Find / Replace",
+  selectNextOccurrence: "Select next occurrence", copyLineDown: "Duplicate lines below",
+  findInputNext: "Find next from the Find field", findInputPrevious: "Find previous from the Find field",
+  replaceInputNext: "Replace from the Replace field",
+};
+
+function normalize(key: string): string {
+  const parts = key.split(/\+(?!$)/);
+  const last = parts.pop() ?? "";
+  const character = /^[a-z]$/i.test(last) ? last.toUpperCase() : last;
+  const named = standardKeys.find((name) => name.toLowerCase() === last.toLowerCase());
+  const functionKey = /^f(?:[1-9]|1\d|2[0-4])$/i.test(last);
+  const value = named ?? (functionKey ? last.toUpperCase() : character);
+  const mods = parts.map((part) => modifiers.find((name) => name.toLowerCase() === part.toLowerCase()));
+  const singleCharacter = [...value].length === 1 && !/\s/.test(value);
+  if ((!named && !functionKey && !singleCharacter) ||
+      mods.some((mod) => !mod) || new Set(mods).size !== mods.length ||
+      (singleCharacter && !mods.some((mod) => mod !== "Shift"))) {
+    throw new Error(`Invalid shortcut “${key}”. Use a modifier with printable keys, for example Ctrl+K.`);
+  }
+  return [...modifiers.filter((mod) => mods.includes(mod)), value].join("+");
+}
+
+function fromCodeMirror(key: string): string {
+  const parts = key.split(/-(?!$)/);
+  const value = parts.pop()!;
+  const mods = parts.map((part) => part === "Mod" ? "Ctrl" : part);
+  if (/^[A-Z]$/.test(value) && !mods.includes("Shift")) mods.push("Shift");
+  return normalize([...mods, value].join("+"));
+}
+
+function toCodeMirror(key: string): string {
+  const parts = key.split(/\+(?!$)/);
+  const value = parts.pop()!;
+  return [...parts, /^[A-Z]$/.test(value) ? value.toLowerCase() : value].join("-");
+}
+
+function createActions(app: AppActions): Action[] {
+  const actions = new Map<string, Action>();
+  const names = new Map<Command, string>();
+  for (const [name, value] of Object.entries({ ...commands, ...search })) {
+    if (typeof value === "function") names.set(value as Command, name);
+  }
+  function add(id: string, binding: Binding) {
+    let action = actions.get(id);
+    if (!action) {
+      const label = id.replace(/([a-z])([A-Z])/g, "$1 $2");
+      action = { id, label: actionLabels[id] ?? label[0].toUpperCase() + label.slice(1), bindings: [] };
+      actions.set(id, action);
+    }
+    action.bindings.push(binding);
+  }
+
+  const appKeys = {
+    newFile: "Ctrl+N", openFile: "Ctrl+O", saveFile: "Ctrl+S", saveAs: "Ctrl+Shift+S",
+    closeTab: "Ctrl+W", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
+  } as const;
+  for (const id of Object.keys(appKeys) as (keyof typeof appKeys)[]) {
+    add(id, { key: appKeys[id], run: app[id], scope: "application" });
+  }
+  add("tabLeft", { key: "ArrowLeft", run: app.tabLeft, scope: "tabs" });
+  add("tabRight", { key: "ArrowRight", run: app.tabRight, scope: "tabs" });
+  add("insertIndentation", { key: "Tab", run: app.insertIndentation, scope: "editor", preventDefault: true });
+  add("reindentDocument", { key: "Ctrl+Alt+L", run: app.reindentDocument, scope: "editor", preventDefault: true });
+  add("indentLess", { key: "Shift+Tab", run: commands.indentLess, scope: "editor", preventDefault: true });
+  add("copyLineDown", { key: "Ctrl+D", run: commands.copyLineDown, scope: "editor", preventDefault: true });
+  add("findInputNext", { key: "Enter", run: search.findNext, scope: "find-input", preventDefault: true });
+  add("findInputPrevious", { key: "Shift+Enter", run: search.findPrevious, scope: "find-input", preventDefault: true });
+  add("replaceInputNext", { key: "Enter", run: search.replaceNext, scope: "replace-input", preventDefault: true });
+
+  for (const entry of [...search.searchKeymap, ...commands.historyKeymap, ...commands.defaultKeymap]) {
+    const key = entry.win ?? entry.key;
+    if (!key) continue;
+    const scope = entry.scope ?? "editor";
+    for (const [run, original] of [[entry.run, key], [entry.shift, `Shift-${key}`]] as const) {
+      if (!run) continue;
+      const id = names.get(run);
+      if (!id) throw new Error("An editor shortcut is missing a command name.");
+      add(id, {
+        key: id === "selectNextOccurrence" ? "Alt+J" : fromCodeMirror(original),
+        run, scope, preventDefault: entry.preventDefault, stopPropagation: entry.stopPropagation,
+      });
+    }
+  }
+  return [...actions.values()];
+}
+
+function bindingsFor(action: Action, overrides: Overrides): Binding[] {
+  const replacement = overrides[action.id];
+  if (!replacement) return action.bindings;
+  const byScope = new Map(action.bindings.map((binding) => [binding.scope, binding]));
+  return [...byScope.values()].flatMap((base) => replacement.map((key) => ({ ...base, key })));
+}
+
+function scopesOverlap(first: string, second: string): boolean {
+  const scopes = (value: string) => value.split(" ").flatMap((scope) =>
+    scope === "search-panel" ? ["search-panel", "find-input", "replace-input"] : [scope],
+  );
+  return first === "application" || second === "application" || scopes(first).some((scope) => scopes(second).includes(scope));
+}
+
+function validate(actions: Action[], overrides: Overrides): void {
+  const byKey = new Map<string, { action: Action; binding: Binding }[]>();
+  for (const action of actions) {
+    for (const binding of bindingsFor(action, overrides)) {
+      const prior = byKey.get(binding.key) ?? [];
+      const conflict = prior.find((item) => item.action !== action && scopesOverlap(item.binding.scope, binding.scope) &&
+        // Existing overlapping bindings intentionally fall through (e.g. Escape in Find).
+        !(item.action.bindings.some((base) => base.key === binding.key && base.scope === item.binding.scope) &&
+          action.bindings.some((base) => base.key === binding.key && base.scope === binding.scope)));
+      if (conflict) throw new Error(`${binding.key} is shared by ${conflict.action.label} and ${action.label}.`);
+      prior.push({ action, binding });
+      byKey.set(binding.key, prior);
+    }
+  }
+}
+
+export function createShortcuts(app: AppActions, changed: () => void, notify: (message: string, error: boolean) => void) {
+  const actions = createActions(app);
+  const dialog = document.querySelector<HTMLDialogElement>("#shortcuts-dialog")!;
+  const form = document.querySelector<HTMLFormElement>("#shortcuts-form")!;
+  const rows = document.querySelector("#shortcut-rows")!;
+  const error = document.querySelector("#shortcuts-error")!;
+  const fields = new Map<Action, HTMLInputElement>();
+  let overrides: Overrides = {};
+
+  function keys(action: Action): string[] {
+    return [...new Set(bindingsFor(action, overrides).map(({ key }) => key))];
+  }
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (form.inert) return;
+    error.textContent = "";
+    form.inert = true;
+    try {
+      const bindings = { ...overrides };
+      for (const [action, field] of fields) {
+        const values = [...new Set(field.value.trim().split(/\s+/).filter(Boolean).map(normalize))];
+        const defaults = [...new Set(action.bindings.map(({ key }) => key))];
+        if (values.join(" ") === defaults.join(" ")) delete bindings[action.id];
+        else bindings[action.id] = values;
+      }
+      validate(actions, bindings);
+      await invoke("save_workspace", { kind: "shortcuts", data: { version: 1, bindings } });
+      overrides = bindings;
+      changed();
+      dialog.close();
+    } catch (reason) {
+      error.textContent = String(reason);
+    } finally {
+      form.inert = false;
+    }
+  };
+  dialog.addEventListener("cancel", (event) => { if (form.inert) event.preventDefault(); });
+  document.querySelector("#cancel-shortcuts")!.addEventListener("click", () => { if (!form.inert) dialog.close(); });
+  document.querySelector("#reset-shortcuts")!.addEventListener("click", () => {
+    for (const [action, field] of fields) field.value = [...new Set(action.bindings.map(({ key }) => key))].join(" ");
+    error.textContent = "";
+  });
+
+  return {
+    load(data: unknown) {
+      if (!data || typeof data !== "object" || !("version" in data) || data.version !== 1 ||
+          !("bindings" in data) || !data.bindings || typeof data.bindings !== "object") return;
+      try {
+        const bindings: Overrides = Object.fromEntries(Object.entries(data.bindings).map(([id, value]) => {
+          if (!Array.isArray(value) || !value.every((key): key is string => typeof key === "string")) {
+            throw new Error(`Invalid bindings for ${id}.`);
+          }
+          return [id, [...new Set(value.map(normalize))]];
+        }));
+        validate(actions, bindings);
+        overrides = bindings;
+      } catch (reason) {
+        notify(`Using default shortcuts: ${reason}`, true);
+      }
+    },
+    keymap(): KeyBinding[] {
+      const bindings = actions.flatMap((action) => bindingsFor(action, overrides).map((binding) => ({
+        ...binding, key: toCodeMirror(binding.key),
+      })));
+      // Keep native contenteditable behavior from silently restoring a removed editor binding.
+      for (const action of actions) {
+        if (!overrides[action.id]) continue;
+        for (const binding of action.bindings) {
+          if (!binding.scope.split(" ").includes("editor")) continue;
+          const key = toCodeMirror(binding.key);
+          if (!bindings.some((entry) => entry.key === key && entry.scope.split(" ").includes("editor"))) {
+            bindings.push({ ...binding, key, scope: "editor", run: () => false, preventDefault: true });
+          }
+        }
+      }
+      return bindings;
+    },
+    runPhysicalEditorShortcut(event: KeyboardEvent, view: Parameters<Command>[0]): boolean {
+      if (!event.ctrlKey || !event.altKey || !/^Key[A-Z]$/.test(event.code) ||
+          (/^[a-z]$/i.test(event.key) && !event.getModifierState("AltGraph"))) return false;
+      const key = `Ctrl+Alt+${event.shiftKey ? "Shift+" : ""}${event.metaKey ? "Meta+" : ""}${event.code.slice(3)}`;
+      const binding = actions.flatMap((action) => bindingsFor(action, overrides))
+        .find((entry) => entry.key === key && entry.scope.split(" ").includes("editor"));
+      return binding ? binding.run(view) || binding.preventDefault === true : false;
+    },
+    label(id: string): string {
+      const action = actions.find((entry) => entry.id === id);
+      return action ? keys(action).join(" / ") : "";
+    },
+    open() {
+      error.textContent = "";
+      fields.clear();
+      rows.replaceChildren(...actions.map((action) => {
+        const row = document.createElement("label");
+        row.className = "shortcut-row";
+        const input = document.createElement("input");
+        input.value = keys(action).join(" ");
+        input.spellcheck = false;
+        input.autocomplete = "off";
+        row.append(action.label, input);
+        fields.set(action, input);
+        return row;
+      }));
+      dialog.showModal();
+    },
+  };
+}

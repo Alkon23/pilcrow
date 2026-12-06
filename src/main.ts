@@ -1,0 +1,732 @@
+import { Compartment, countColumn, EditorSelection, EditorState, findColumn, type Extension } from "@codemirror/state";
+import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, runScopeHandlers, type Command, type MouseSelectionStyle } from "@codemirror/view";
+import { history, indentMore, isolateHistory } from "@codemirror/commands";
+import { openSearchPanel } from "@codemirror/search";
+import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { detectLanguage, isLanguage, languages, type LanguageId } from "./languages";
+import { alignMarkdownTables } from "./align-tables";
+import { attachThemeEditor } from "./theme";
+import { createShortcuts } from "./shortcuts";
+import { Workspace, hasChanges, isIndentation, languageOf, type Choice, type Tab } from "./workspace";
+import "@fontsource/manrope/latin-400.css";
+import "@fontsource/manrope/latin-600.css";
+import "@fontsource/dm-mono/latin-400.css";
+import "./style.css";
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const editorHost = byId("editor");
+const editorPane = byId("editor-pane");
+const tabs = byId("tabs");
+const placeholder = byId("placeholder");
+const statusMessage = byId("status-message");
+const position = byId("position");
+const languageSelect = byId<HTMLSelectElement>("language");
+const indentationSelect = byId<HTMLSelectElement>("indentation");
+const workspacePane = byId("workspace");
+const preview = byId("preview");
+const previewBody = byId("preview-body");
+const previewDivider = byId("preview-divider");
+const previewToggle = byId<HTMLButtonElement>("preview-toggle");
+const saveButton = byId<HTMLButtonElement>("save");
+const saveAsButton = byId<HTMLButtonElement>("save-as");
+const findButton = byId<HTMLButtonElement>("find");
+const retryButton = byId<HTMLButtonElement>("retry");
+const settings = byId<HTMLDialogElement>("settings-dialog");
+const settingsForm = byId<HTMLFormElement>("settings-form");
+const question = byId<HTMLDialogElement>("question-dialog");
+const appWindow = getCurrentWindow();
+const themeEditor = attachThemeEditor();
+
+const languageMode = new Compartment();
+const indentationMode = new Compartment();
+const shortcutMode = new Compartment();
+const wrappingMode = new Compartment();
+const highlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--keyword)" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--string)" },
+  { tag: [tags.number, tags.bool, tags.null], color: "var(--number)" },
+  { tag: [tags.propertyName, tags.attributeName, tags.function(tags.variableName)], color: "var(--property)" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.labelName], color: "var(--type)" },
+  { tag: [tags.comment, tags.meta], color: "var(--comment)" },
+  { tag: tags.heading, color: "var(--keyword)", fontWeight: "bold" },
+  { tag: tags.link, color: "var(--accent-text)", textDecoration: "underline" },
+  { tag: tags.strong, fontWeight: "bold" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+]);
+
+let renderedTab: Tab | null = null;
+let renderedLanguage: LanguageId | undefined;
+let languageGeneration = 0;
+let previewGeneration = 0;
+let previewTimer: number | undefined;
+let previewShare = 48;
+let previewDrag: { pointerId: number; startX: number; width: number } | undefined;
+let busy = false;
+let checkingUpdates = false;
+let autoUpdateTimer: number | undefined;
+const loadedLanguages = new Map<LanguageId, Promise<Extension>>();
+const scrollPositions = new WeakMap<Tab, { top: number; left: number }>();
+const tabElements = new Map<Tab, { item: HTMLElement; name: HTMLButtonElement; title: Text; close: HTMLButtonElement }>();
+
+function command(run: () => void): Command {
+  return () => { run(); return true; };
+}
+
+const shortcuts = createShortcuts({
+  newFile: command(() => byId("new").click()),
+  openFile: command(() => byId("open").click()),
+  saveFile: command(() => saveActive()),
+  saveAs: command(() => saveActive(true)),
+  closeTab: command(closeActive),
+  nextTab: command(() => cycleTabs(1)),
+  previousTab: command(() => cycleTabs(-1)),
+  tabRight: command(() => cycleTabs(1, true)),
+  tabLeft: command(() => cycleTabs(-1, true)),
+  insertIndentation,
+  reindentDocument,
+}, refreshShortcuts, notify);
+let editorBindings = keymap.of(shortcuts.keymap());
+const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
+const workspace = new Workspace({ makeState, changed: render, notify, ask });
+
+function insertIndentation(editor: EditorView): boolean {
+  const { state } = editor;
+  if (state.selection.ranges.some((range) => !range.empty)) return indentMore(editor);
+  editor.dispatch(state.replaceSelection(state.facet(indentUnit)), {
+    scrollIntoView: true,
+    userEvent: "input",
+  });
+  return true;
+}
+
+function reindentDocument(editor: EditorView): boolean {
+  if (!renderedTab || editor.state.readOnly) return false;
+  const id = languageOf(renderedTab);
+  const { state } = editor;
+  const annotations = isolateHistory.of("full");
+  if (id === "markdown") {
+    const edits = alignMarkdownTables(state.doc.toString());
+    if (!edits.length) return true;
+    const byLine = new Map(edits.map((edit) => [edit.line, edit]));
+    const changes = state.changes(edits.map((edit) => {
+      const line = state.doc.line(edit.line);
+      return { from: line.from, to: line.to, insert: edit.text };
+    }));
+    const mapPosition = (position: number) => {
+      const line = state.doc.lineAt(position);
+      const edit = byLine.get(line.number);
+      return edit
+        ? changes.mapPos(line.from, -1) + edit.mapColumn(position - line.from)
+        : changes.mapPos(position);
+    };
+    const { ranges, mainIndex } = state.selection;
+    const selection = EditorSelection.create(ranges.map((range) =>
+      EditorSelection.range(mapPosition(range.anchor), mapPosition(range.head))), mainIndex);
+    editor.dispatch({ changes, selection, annotations });
+  } else if (id !== "text") {
+    if (!state.facet(language) || !forceParsing(editor, state.doc.length, 250)) {
+      notify("Syntax is still loading. Try reindenting again.", true);
+      return true;
+    }
+    const changes = indentRange(editor.state, 0, state.doc.length);
+    if (!changes.empty) {
+      const { ranges, mainIndex } = editor.state.selection;
+      const selection = EditorSelection.create(ranges.map((range) => EditorSelection.range(
+        changes.mapPos(range.anchor, 1), changes.mapPos(range.head, 1),
+      )), mainIndex);
+      editor.dispatch({ changes, selection, annotations });
+    }
+  }
+  return true;
+}
+
+function middleDragSelection(editor: EditorView, start: MouseEvent): MouseSelectionStyle | null {
+  if (start.button !== 1) return null;
+
+  let anchor = editor.posAtCoords({ x: start.clientX, y: start.clientY }, false);
+  let previous = editor.state.selection;
+  const startLine = editor.state.doc.lineAt(anchor);
+  const startScrollLeft = editor.scrollDOM.scrollLeft;
+  const characterWidth = editor.defaultCharacterWidth;
+  const startEdge = anchor === startLine.to ? editor.coordsAtPos(anchor, -1) : null;
+  const beyondLine = startEdge ? Math.max(0, Math.round((start.clientX - startEdge.right) / characterWidth)) : 0;
+  const anchorColumn = countColumn(startLine.text, editor.state.tabSize, anchor - startLine.from) + beyondLine;
+  let dragged = false;
+
+  return {
+    update(update) {
+      if (!update.docChanged) return;
+      anchor = update.changes.mapPos(anchor);
+      previous = previous.map(update.changes);
+      return true;
+    },
+    get(event) {
+      const dx = event.clientX - start.clientX;
+      if (!dragged && Math.hypot(dx, event.clientY - start.clientY) < 3) return previous;
+      dragged = true;
+
+      const { doc, tabSize } = editor.state;
+      const anchorLine = doc.lineAt(anchor).number;
+      const headLine = doc.lineAt(editor.posAtCoords({ x: event.clientX, y: event.clientY }, false)).number;
+      // Use horizontal movement, not the hit-tested column: wrapped rows and
+      // short lines may have a different logical column at the same screen x.
+      const horizontal = dx + editor.scrollDOM.scrollLeft - startScrollLeft;
+      const headColumn = Math.max(0, anchorColumn + Math.round(horizontal / characterWidth));
+      const firstLine = Math.min(anchorLine, headLine);
+      const lastLine = Math.max(anchorLine, headLine);
+      const ranges = [];
+      for (let number = firstLine; number <= lastLine; number++) {
+        const line = doc.line(number);
+        ranges.push(EditorSelection.range(
+          line.from + findColumn(line.text, anchorColumn, tabSize),
+          line.from + findColumn(line.text, headColumn, tabSize),
+        ));
+      }
+      return EditorSelection.create(ranges, headLine - firstLine);
+    },
+  };
+}
+
+function makeState(text: string): EditorState {
+  return EditorState.create({
+    doc: text,
+    extensions: [
+      lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), bracketMatching(), drawSelection(),
+      EditorState.allowMultipleSelections.of(true),
+      EditorView.mouseSelectionStyle.of(middleDragSelection),
+      EditorView.editorAttributes.compute(["selection"], (state) => ({
+        class: state.selection.ranges.some((range) => !range.empty) ? "has-selection" : "",
+      })),
+      history(),
+      shortcutMode.of(editorBindings),
+      wrappingMode.of(workspace.config.lineWrapping ? EditorView.lineWrapping : []),
+      syntaxHighlighting(highlight),
+      indentationMode.of(indentUnit.of("  ")),
+      languageMode.of([]),
+      EditorView.contentAttributes.of({
+        "aria-label": "Document text",
+        "aria-description": "Press Escape then Tab to move focus out of the editor.",
+        spellcheck: "false",
+      }),
+      EditorView.updateListener.of((update) => {
+        const tab = renderedTab;
+        if (!tab) return;
+        tab.state = update.state;
+        if (update.docChanged) {
+          workspace.edit(tab);
+          updateTab(tab);
+          queuePreview();
+        }
+        if (update.docChanged || update.selectionSet) updatePosition();
+      }),
+    ],
+  });
+}
+
+function notify(text: string, error = false) {
+  statusMessage.textContent = text;
+  statusMessage.title = text;
+  statusMessage.classList.toggle("is-error", error);
+}
+
+function ask(title: string, detail: string, choices: Choice[]): Promise<string> {
+  byId("question-title").textContent = title;
+  byId("question-text").textContent = detail;
+  question.returnValue = "cancel";
+  byId("question-buttons").replaceChildren(...choices.map((choice, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = choice.label;
+    button.className = choice.primary ? "primary" : "";
+    button.autofocus = index === 0;
+    button.onclick = () => question.close(choice.value);
+    return button;
+  }));
+  question.showModal();
+  return new Promise((resolve) => {
+    question.addEventListener("close", () => resolve(question.returnValue), { once: true });
+  });
+}
+
+function updateTab(tab: Tab) {
+  const element = tabElements.get(tab);
+  if (!element) return;
+  const { entry } = tab;
+  const active = workspace.active === tab;
+  const changed = hasChanges(tab);
+  element.item.classList.toggle("is-active", active);
+  element.item.classList.toggle("is-dirty", changed);
+  element.title.data = entry.label;
+  element.name.title = entry.backing.kind === "file" ? entry.backing.path : entry.label;
+  element.name.setAttribute("aria-label", `${entry.label}${changed ? ", unsaved" : ""}`);
+  element.name.setAttribute("aria-selected", String(active));
+  element.name.tabIndex = active ? 0 : -1;
+  element.close.setAttribute("aria-label", `Close ${entry.label}`);
+}
+
+function renderTabs() {
+  for (const [tab, element] of tabElements) {
+    if (workspace.tabs.includes(tab)) continue;
+    element.item.remove();
+    tabElements.delete(tab);
+  }
+  for (const tab of workspace.tabs) {
+    if (!tabElements.has(tab)) {
+      const item = document.createElement("div");
+      item.className = "tab-item";
+      item.setAttribute("role", "presentation");
+      const name = document.createElement("button");
+      name.type = "button";
+      name.className = "tab-name";
+      name.id = `tab-${tab.entry.id}`;
+      name.setAttribute("role", "tab");
+      name.setAttribute("aria-controls", "editor-pane");
+      name.onclick = () => void workspace.run(() => workspace.select(tab));
+      const title = document.createTextNode("");
+      name.append(title);
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "tab-close";
+      close.onclick = () => void workspace.run(() => workspace.closeTab(tab));
+      item.addEventListener("mousedown", (event) => {
+        if (event.button === 1) event.preventDefault();
+      });
+      item.addEventListener("auxclick", (event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        void workspace.run(() => workspace.closeTab(tab));
+      });
+      item.append(name, close);
+      tabs.append(item);
+      tabElements.set(tab, { item, name, title, close });
+    }
+    updateTab(tab);
+  }
+  if (workspace.active) {
+    editorPane.setAttribute("aria-labelledby", `tab-${workspace.active.entry.id}`);
+    tabElements.get(workspace.active)?.item.scrollIntoView({ block: "nearest", inline: "nearest" });
+  } else {
+    editorPane.removeAttribute("aria-labelledby");
+  }
+}
+
+function updatePosition() {
+  if (!renderedTab) { position.textContent = ""; return; }
+  const cursor = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(cursor);
+  position.textContent = `Ln ${line.number}, Col ${cursor - line.from + 1}`;
+}
+
+function updateLanguage(tab: Tab) {
+  const id = languageOf(tab);
+  languageSelect.options[0].text = `Auto (${languages[detectLanguage(tab.entry.backing.kind === "file" ? tab.entry.backing.path : undefined)].name})`;
+  languageSelect.value = tab.entry.language ?? "";
+  if (renderedLanguage === id) return;
+  renderedLanguage = id;
+  const request = ++languageGeneration;
+  view.dispatch({ effects: languageMode.reconfigure([]) });
+  if (id === "text") return;
+  let extension = loadedLanguages.get(id);
+  if (!extension) {
+    extension = Promise.resolve(languages[id].load());
+    loadedLanguages.set(id, extension);
+  }
+  void extension.then((mode) => {
+    if (request === languageGeneration && renderedTab === tab) view.dispatch({ effects: languageMode.reconfigure(mode) });
+  }).catch((error: unknown) => {
+    loadedLanguages.delete(id);
+    if (request === languageGeneration) notify(String(error), true);
+  });
+}
+
+function updateIndentation() {
+  indentationSelect.disabled = !renderedTab;
+  if (!renderedTab) return;
+  const indentation = workspace.indentationFor(languageOf(renderedTab));
+  indentationSelect.value = indentation;
+  const unit = indentation === "tab" ? "\t" : " ".repeat(Number(indentation));
+  if (view.state.facet(indentUnit) !== unit) {
+    view.dispatch({ effects: indentationMode.reconfigure(indentUnit.of(unit)) });
+  }
+}
+
+function render() {
+  renderTabs();
+  const active = workspace.active;
+  const next = active?.state ? active : null;
+  const switched = renderedTab !== next;
+  if (switched) {
+    if (renderedTab) {
+      scrollPositions.set(renderedTab, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
+    }
+    renderedTab = next;
+    renderedLanguage = undefined;
+    languageGeneration++;
+    previewBody.replaceChildren();
+    if (next?.state) {
+      view.setState(next.state);
+      editorHost.hidden = false;
+      const scroll = scrollPositions.get(next);
+      if (scroll) view.scrollDOM.scrollTo(scroll.left, scroll.top);
+      if (!document.querySelector("dialog[open]")) view.focus();
+    }
+  }
+  editorHost.hidden = !next;
+  placeholder.hidden = Boolean(next);
+  byId("placeholder-message").textContent = active?.error ?? (active ? "Opening document…" : "No open documents. Use File → New to start.");
+  retryButton.hidden = !active?.error;
+  saveButton.disabled = saveAsButton.disabled = findButton.disabled = languageSelect.disabled = !next;
+  if (next) updateLanguage(next);
+  else languageSelect.value = "";
+  updateIndentation();
+  if (shortcutMode.get(view.state) !== editorBindings) view.dispatch({ effects: shortcutMode.reconfigure(editorBindings) });
+  if (next && view.lineWrapping !== workspace.config.lineWrapping) {
+    view.dispatch({ effects: wrappingMode.reconfigure(workspace.config.lineWrapping ? EditorView.lineWrapping : []) });
+  }
+  previewToggle.hidden = !active || languageOf(active) !== "markdown";
+  previewToggle.disabled = !next;
+  const showPreview = Boolean(next?.preview) && !previewToggle.hidden;
+  preview.hidden = previewDivider.hidden = !showPreview;
+  previewToggle.setAttribute("aria-pressed", String(showPreview));
+  queuePreview();
+  updatePosition();
+}
+
+function queuePreview() {
+  window.clearTimeout(previewTimer);
+  const request = ++previewGeneration;
+  const tab = renderedTab;
+  if (preview.hidden || !tab) return;
+  previewTimer = window.setTimeout(async () => {
+    try {
+      const { renderMarkdown } = await import("./markdown");
+      if (request !== previewGeneration || renderedTab !== tab || !tab.state) return;
+      const metadataOpen = previewBody.querySelector<HTMLDetailsElement>(".frontmatter")?.open;
+      previewBody.innerHTML = renderMarkdown(tab.state.doc.toString());
+      const metadata = previewBody.querySelector<HTMLDetailsElement>(".frontmatter");
+      if (metadataOpen && metadata) metadata.open = true;
+    } catch (error) {
+      notify(String(error), true);
+    }
+  }, 110);
+}
+
+function previewLink(target: EventTarget | null) {
+  const url = target instanceof Element ? target.closest("a")?.getAttribute("data-url") : null;
+  if (url) notify(`Link: ${url}`);
+}
+
+previewBody.addEventListener("click", (event) => previewLink(event.target));
+previewBody.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") previewLink(event.target);
+});
+
+languageSelect.add(new Option("Auto", ""));
+for (const [id, language] of Object.entries(languages)) languageSelect.add(new Option(language.name, id));
+languageSelect.onchange = () => {
+  const tab = workspace.active;
+  const selected = languageSelect.value;
+  if (tab) void workspace.run(() => workspace.setLanguage(tab, isLanguage(selected) ? selected : undefined));
+};
+indentationSelect.onchange = () => {
+  if (!renderedTab || !isIndentation(indentationSelect.value)) return;
+  const language = languageOf(renderedTab);
+  const value = indentationSelect.value;
+  void workspace.run(async () => {
+    try {
+      await workspace.setIndentation(language, value);
+    } finally {
+      updateIndentation();
+    }
+  });
+};
+
+function resizePreview(share: number) {
+  previewShare = Math.max(32, Math.min(68, share));
+  workspacePane.style.setProperty("--preview-width", `${previewShare}%`);
+  previewDivider.setAttribute("aria-valuenow", String(Math.round(previewShare)));
+}
+
+previewDivider.onpointerdown = (event) => {
+  if (event.button !== 0 || previewDrag) return;
+  event.preventDefault();
+  previewDivider.focus({ preventScroll: true });
+  previewDivider.setPointerCapture(event.pointerId);
+  previewDrag = { pointerId: event.pointerId, startX: event.clientX, width: preview.getBoundingClientRect().width };
+};
+previewDivider.onpointermove = (event) => {
+  if (previewDrag?.pointerId !== event.pointerId) return;
+  const width = previewDrag.width + previewDrag.startX - event.clientX;
+  resizePreview(width * 100 / workspacePane.clientWidth);
+};
+previewDivider.onlostpointercapture = (event) => {
+  if (previewDrag?.pointerId === event.pointerId) previewDrag = undefined;
+};
+previewDivider.onkeydown = (event) => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  resizePreview(previewShare + (event.key === "ArrowLeft" ? 2 : -2));
+};
+
+function saveActive(saveAs = false) {
+  const tab = workspace.active;
+  if (tab) void workspace.run(() => workspace.saveTab(tab, saveAs));
+}
+
+function closeActive() {
+  const tab = workspace.active;
+  if (tab) void workspace.run(() => workspace.closeTab(tab));
+}
+
+function cycleTabs(direction: number, focusTab = false) {
+  if (!workspace.active || workspace.tabs.length < 2) return;
+  const index = workspace.tabs.indexOf(workspace.active);
+  const target = workspace.tabs[(index + direction + workspace.tabs.length) % workspace.tabs.length];
+  void workspace.run(async () => {
+    await workspace.select(target);
+    if (focusTab) tabElements.get(target)?.name.focus();
+  });
+}
+
+function refreshShortcuts() {
+  editorBindings = keymap.of(shortcuts.keymap());
+  for (const [id, action, label] of [
+    ["new", "newFile", "New"], ["new-tab", "newFile", "New tab"], ["open", "openFile", "Open"],
+    ["save", "saveFile", "Save"], ["save-as", "saveAs", "Save as"], ["find", "openSearchPanel", "Find"],
+  ]) {
+    const keys = shortcuts.label(action);
+    byId(id).title = keys ? `${label} (${keys})` : label;
+  }
+  render();
+}
+
+const fileActions = byId("file-actions");
+const fileMenu = byId("file-menu");
+const fileToggle = byId<HTMLButtonElement>("file-toggle");
+
+function closeFileMenu(restoreFocus = false) {
+  if (fileMenu.hidden) return;
+  fileMenu.hidden = true;
+  fileToggle.setAttribute("aria-expanded", "false");
+  if (restoreFocus) fileToggle.focus();
+}
+
+fileToggle.onclick = (event) => {
+  if (!fileMenu.hidden) {
+    closeFileMenu();
+    return;
+  }
+  fileMenu.hidden = false;
+  fileToggle.setAttribute("aria-expanded", "true");
+  if (event.detail === 0) fileMenu.querySelector("button")?.focus();
+};
+fileActions.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || fileMenu.hidden) return;
+  event.preventDefault();
+  closeFileMenu(true);
+});
+fileActions.addEventListener("focusout", (event) => {
+  if (!(event.relatedTarget instanceof Node) || !fileActions.contains(event.relatedTarget)) closeFileMenu();
+});
+document.addEventListener("pointerdown", (event) => {
+  if (event.target instanceof Node && !fileActions.contains(event.target)) closeFileMenu();
+});
+fileMenu.addEventListener("click", (event) => {
+  if (event.target instanceof HTMLButtonElement) closeFileMenu(fileMenu.contains(document.activeElement));
+}, { capture: true });
+
+byId("new").onclick = byId("new-tab").onclick = () => void workspace.run(() => workspace.newDraft());
+byId("open").onclick = () => void workspace.run(() => workspace.pickFiles());
+saveButton.onclick = () => saveActive();
+saveAsButton.onclick = () => saveActive(true);
+findButton.onclick = () => { if (renderedTab) openSearchPanel(view); };
+retryButton.onclick = () => {
+  if (workspace.active) void workspace.run(() => workspace.active ? workspace.loadTab(workspace.active) : Promise.resolve());
+};
+previewToggle.onclick = () => {
+  if (!renderedTab) return;
+  renderedTab.preview = !renderedTab.preview;
+  render();
+};
+tabs.addEventListener("keydown", (event) => {
+  if (runScopeHandlers(view, event, "tabs")) event.preventDefault();
+});
+let leftAltDown = false;
+let rightAltDown = false;
+window.addEventListener("keyup", (event) => {
+  if (event.code === "AltLeft") leftAltDown = false;
+  if (event.code === "AltRight") rightAltDown = false;
+}, { capture: true });
+window.addEventListener("blur", () => { leftAltDown = rightAltDown = false; });
+window.addEventListener("keydown", (event) => {
+  if (!event.altKey) leftAltDown = rightAltDown = false;
+  if (event.code === "AltLeft") leftAltDown = true;
+  if (event.code === "AltRight") rightAltDown = true;
+  // Windows layouts can translate Ctrl+Alt into a character even with left Alt.
+  if (!busy && !event.isComposing && !document.querySelector("dialog[open]") &&
+      leftAltDown && !rightAltDown && event.target instanceof Node && view.contentDOM.contains(event.target) &&
+      shortcuts.runPhysicalEditorShortcut(event, view)) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+  if (busy || event.isComposing || event.getModifierState("AltGraph") ||
+      document.querySelector("dialog[open]")) return;
+  const field = event.target instanceof HTMLInputElement && event.target.closest(".cm-search") ? event.target.name : "";
+  const scope = field === "search" ? "find-input" : field === "replace" ? "replace-input" : null;
+  if (runScopeHandlers(view, event, "application")) {
+    closeFileMenu();
+  } else {
+    if (!scope) return;
+    if (!runScopeHandlers(view, event, scope)) {
+      if (event.key !== "Enter") return;
+      // The built-in panel handles Enter directly; route it through configured bindings instead.
+      runScopeHandlers(view, event, "search-panel");
+    }
+  }
+  event.preventDefault();
+  event.stopPropagation();
+}, { capture: true });
+
+byId("settings").onclick = () => {
+  byId<HTMLInputElement>("auto-update").checked = workspace.config.autoUpdate;
+  byId<HTMLInputElement>("auto-save").checked = workspace.config.autoSave;
+  byId<HTMLInputElement>("line-wrapping").checked = workspace.config.lineWrapping;
+  byId<HTMLInputElement>("draft-folder").value = workspace.config.draftFolder;
+  byId("settings-error").textContent = "";
+  settings.showModal();
+};
+byId("cancel-settings").onclick = () => settings.close();
+byId("edit-theme").onclick = () => themeEditor.open();
+byId("edit-shortcuts").onclick = () => shortcuts.open();
+byId("check-updates").onclick = () => { settings.close(); void checkUpdates(true); };
+settingsForm.onsubmit = (event) => {
+  event.preventDefault();
+  if (settingsForm.inert) return;
+  settingsForm.inert = true;
+  byId("settings-error").textContent = "";
+  void workspace.run(async () => {
+    try {
+      await workspace.saveConfig({
+        ...workspace.config,
+        autoUpdate: byId<HTMLInputElement>("auto-update").checked,
+        autoSave: byId<HTMLInputElement>("auto-save").checked,
+        lineWrapping: byId<HTMLInputElement>("line-wrapping").checked,
+        draftFolder: byId<HTMLInputElement>("draft-folder").value.trim(),
+      });
+      render();
+      scheduleUpdateCheck();
+      settings.close();
+    } catch (error) {
+      byId("settings-error").textContent = String(error);
+    } finally {
+      settingsForm.inert = false;
+    }
+  });
+};
+
+function setBusy(value: boolean) {
+  busy = value;
+  for (const element of document.querySelectorAll<HTMLElement>("body > header, body > nav, body > main, body > footer")) {
+    element.inert = value;
+  }
+}
+
+async function checkUpdates(manual: boolean) {
+  if (checkingUpdates || busy) return;
+  checkingUpdates = true;
+  try {
+    if (!(await invoke<boolean>("updates_configured"))) {
+      if (manual) notify("This build has no GitHub release feed configured.");
+      return;
+    }
+    if (manual) notify("Checking for updates…");
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const update = await check({ timeout: 15_000 });
+    if (!update) {
+      if (manual) notify("pilcrow is up to date.");
+      return;
+    }
+    try {
+      await workspace.run(async () => {
+        if (busy || (!manual && !workspace.config.autoUpdate)) return;
+        const choice = await ask(
+          `pilcrow ${update.version} is available`,
+          "Install the signed update and restart? All open tabs and unsaved edits will be restored.",
+          [{ label: "Later", value: "cancel" }, { label: "Install and restart", value: "install", primary: true }],
+        );
+        if (choice !== "install") return;
+        setBusy(true);
+        try {
+          notify("Downloading update…");
+          await update.download();
+          await workspace.flush();
+          await invoke("save_window_geometry");
+          notify("Installing update…");
+          await update.install();
+        } finally {
+          setBusy(false);
+        }
+      });
+    } finally {
+      await update.close();
+    }
+  } catch (error) {
+    if (manual) notify(String(error), true);
+  } finally {
+    checkingUpdates = false;
+  }
+}
+
+function scheduleUpdateCheck() {
+  window.clearTimeout(autoUpdateTimer);
+  if (workspace.config.autoUpdate) autoUpdateTimer = window.setTimeout(() => void checkUpdates(false), 3500);
+}
+
+async function launchFiles() {
+  await workspace.openFiles(await invoke<string[]>("take_launch_files"));
+}
+
+async function start() {
+  try {
+    await workspace.initialize(themeEditor.load, (data) => {
+      shortcuts.load(data);
+      editorBindings = keymap.of(shortcuts.keymap());
+    }, invoke<string[]>("take_launch_files"));
+    refreshShortcuts();
+    await appWindow.onCloseRequested((event) => {
+      event.preventDefault();
+      if (busy || question.open) return;
+      setBusy(true);
+      void workspace.run(async () => {
+        try {
+          await workspace.flush();
+          await invoke("save_window_geometry");
+          await appWindow.destroy();
+        } finally {
+          setBusy(false);
+        }
+      });
+    });
+    await appWindow.show();
+    if (renderedTab) view.focus();
+    await Promise.all([
+      listen("launch-files", () => void workspace.run(launchFiles)),
+      appWindow.onDragDropEvent(({ payload }) => {
+        if (payload.type === "drop" && !busy) void workspace.run(() => workspace.openFiles(payload.paths));
+      }),
+    ]);
+    void workspace.run(launchFiles);
+    scheduleUpdateCheck();
+  } catch (error) {
+    notify(String(error), true);
+    byId("placeholder-message").textContent = String(error);
+    await appWindow.show();
+  }
+}
+
+void start();
