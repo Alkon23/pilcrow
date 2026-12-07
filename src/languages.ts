@@ -4,28 +4,37 @@ import type { Extension } from "@codemirror/state";
 
 type Language = { name: string; extensions: readonly string[]; aliases?: readonly string[]; load: () => Extension | Promise<Extension> };
 
+function catalogLoader(name: string): Language["load"] {
+  return async () => {
+    const description = catalog.find((language) => language.name === name);
+    if (!description) throw new Error(`The CodeMirror catalog does not include ${name}.`);
+    return description.load();
+  };
+}
+
 const builtIn = {
   text: { name: "Plain text", extensions: ["txt"], load: () => [] },
-  markdown: { name: "Markdown", extensions: ["md", "markdown", "mdown"], load: async () => (await import("@codemirror/lang-markdown")).markdown() },
-  json: { name: "JSON", extensions: ["json"], load: async () => (await import("@codemirror/lang-json")).json() },
+  markdown: { name: "Markdown", extensions: ["md", "markdown", "mdown"], load: catalogLoader("Markdown") },
+  json: { name: "JSON", extensions: ["json"], load: catalogLoader("JSON") },
   jsonc: { name: "JSON with Comments", extensions: ["jsonc"], load: async () => (await import("./jsonc")).jsonc },
-  yaml: { name: "YAML", extensions: ["yaml", "yml"], load: async () => (await import("@codemirror/lang-yaml")).yaml() },
+  yaml: { name: "YAML", extensions: ["yaml", "yml"], load: catalogLoader("YAML") },
   javascript: {
     name: "JavaScript",
     extensions: ["js", "mjs", "cjs", "jsx"],
-    load: async () => (await import("@codemirror/lang-javascript")).javascript({ jsx: true }),
+    // The existing JavaScript mode accepts JSX in both .js and .jsx files.
+    load: catalogLoader("JSX"),
   },
   typescript: {
     name: "TypeScript",
     extensions: ["ts", "mts", "cts"],
-    load: async () => (await import("@codemirror/lang-javascript")).javascript({ typescript: true }),
+    load: catalogLoader("TypeScript"),
   },
   tsx: {
     name: "TypeScript JSX",
     extensions: ["tsx"],
-    load: async () => (await import("@codemirror/lang-javascript")).javascript({ typescript: true, jsx: true }),
+    load: catalogLoader("TSX"),
   },
-  java: { name: "Java", extensions: ["java"], load: async () => (await import("@codemirror/lang-java")).java() },
+  java: { name: "Java", extensions: ["java"], load: catalogLoader("Java") },
 } satisfies Record<string, Language>;
 
 export type LanguageId = keyof typeof builtIn | `catalog:${string}`;
