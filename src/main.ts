@@ -8,7 +8,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { detectLanguage, isLanguage, languages, type LanguageId } from "./languages";
+import { detectLanguage, getLanguage, isLanguage, languageChoices, type LanguageId } from "./languages";
 import { alignMarkdownTables } from "./align-tables";
 import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
@@ -25,7 +25,11 @@ const tabs = byId("tabs");
 const placeholder = byId("placeholder");
 const statusMessage = byId("status-message");
 const position = byId("position");
-const languageSelect = byId<HTMLSelectElement>("language");
+const languageButton = byId<HTMLButtonElement>("language");
+const languageDialog = byId<HTMLDialogElement>("language-dialog");
+const languageForm = byId<HTMLFormElement>("language-form");
+const languageSearch = byId<HTMLInputElement>("language-search");
+const languageResults = byId<HTMLSelectElement>("language-results");
 const indentationSelect = byId<HTMLSelectElement>("indentation");
 const workspacePane = byId("workspace");
 const preview = byId("preview");
@@ -331,8 +335,9 @@ function updatePosition() {
 
 function updateLanguage(tab: Tab) {
   const id = languageOf(tab);
-  languageSelect.options[0].text = `Auto (${languages[detectLanguage(tab.entry.backing.kind === "file" ? tab.entry.backing.path : undefined)].name})`;
-  languageSelect.value = tab.entry.language ?? "";
+  const { name, load } = getLanguage(id);
+  languageButton.textContent = tab.entry.language ? name : `Auto (${name})`;
+  languageButton.setAttribute("aria-label", `Document language: ${languageButton.textContent}`);
   if (renderedLanguage === id) return;
   renderedLanguage = id;
   const request = ++languageGeneration;
@@ -340,7 +345,7 @@ function updateLanguage(tab: Tab) {
   if (id === "text") return;
   let extension = loadedLanguages.get(id);
   if (!extension) {
-    extension = Promise.resolve(languages[id].load());
+    extension = Promise.resolve(load());
     loadedLanguages.set(id, extension);
   }
   void extension.then((mode) => {
@@ -387,9 +392,12 @@ function render() {
   placeholder.hidden = Boolean(next);
   byId("placeholder-message").textContent = active?.error ?? (active ? "Opening document…" : "No open documents. Use File → New to start.");
   retryButton.hidden = !active?.error;
-  saveButton.disabled = saveAsButton.disabled = findButton.disabled = languageSelect.disabled = !next;
+  saveButton.disabled = saveAsButton.disabled = findButton.disabled = languageButton.disabled = !next;
   if (next) updateLanguage(next);
-  else languageSelect.value = "";
+  else {
+    languageButton.textContent = "Language";
+    languageButton.removeAttribute("aria-label");
+  }
   updateIndentation();
   if (shortcutMode.get(view.state) !== editorBindings) view.dispatch({ effects: shortcutMode.reconfigure(editorBindings) });
   if (next && view.lineWrapping !== workspace.config.lineWrapping) {
@@ -463,12 +471,65 @@ previewBody.addEventListener("keydown", (event) => {
   if (event.key === "Enter") previewLink(event.target);
 });
 
-languageSelect.add(new Option("Auto", ""));
-for (const [id, language] of Object.entries(languages)) languageSelect.add(new Option(language.name, id));
-languageSelect.onchange = () => {
-  const tab = workspace.active;
-  const selected = languageSelect.value;
-  if (tab) void workspace.run(() => workspace.setLanguage(tab, isLanguage(selected) ? selected : undefined));
+let languageTarget: Tab | null = null;
+function filterLanguages() {
+  const query = languageSearch.value.trim().toLowerCase().replace(/^\./, "");
+  const tab = languageTarget;
+  const automatic = detectLanguage(tab?.entry.backing.kind === "file" ? tab.entry.backing.path : undefined);
+  const options = [];
+  if ("auto".includes(query)) options.push(new Option(`Auto (${getLanguage(automatic).name})`, ""));
+  const exact: HTMLOptionElement[] = [];
+  const matches: HTMLOptionElement[] = [];
+  for (const [id, { name, aliases, extensions }] of languageChoices) {
+    const terms = [name, ...(aliases ?? []), ...extensions].map((term) => term.toLowerCase());
+    if (terms.some((term) => term === query)) exact.push(new Option(name, id));
+    else if (!query || terms.some((term) => term.includes(query))) matches.push(new Option(name, id));
+  }
+  languageResults.replaceChildren(...options, ...exact, ...matches);
+  const hasResults = languageResults.length > 0;
+  languageResults.hidden = !hasResults;
+  byId("language-empty").hidden = hasResults;
+  byId<HTMLButtonElement>("apply-language").disabled = !hasResults;
+  if (hasResults) languageResults.selectedIndex = 0;
+  if (!query) languageResults.value = tab?.entry.language ?? "";
+}
+
+languageButton.onclick = () => {
+  if (!renderedTab) return;
+  languageTarget = renderedTab;
+  languageSearch.value = "";
+  filterLanguages();
+  languageDialog.showModal();
+  languageSearch.focus();
+};
+languageSearch.oninput = filterLanguages;
+languageSearch.onkeydown = (event) => {
+  if (event.key === "ArrowDown" && languageResults.length > 0) {
+    event.preventDefault();
+    languageResults.focus();
+  }
+};
+languageResults.onkeydown = (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    languageForm.requestSubmit();
+  }
+};
+languageResults.ondblclick = () => languageForm.requestSubmit();
+byId("cancel-language").onclick = () => languageDialog.close();
+languageDialog.onclose = () => { languageTarget = null; };
+languageForm.onsubmit = (event) => {
+  event.preventDefault();
+  const tab = languageTarget;
+  if (!tab || languageResults.selectedIndex < 0) return;
+  const value = languageResults.value;
+  const selected = isLanguage(value) ? value : undefined;
+  languageDialog.close();
+  if (selected !== tab.entry.language) {
+    void workspace.run(async () => {
+      if (workspace.tabs.includes(tab)) await workspace.setLanguage(tab, selected);
+    });
+  }
 };
 indentationSelect.onchange = () => {
   if (!renderedTab || !isIndentation(indentationSelect.value)) return;

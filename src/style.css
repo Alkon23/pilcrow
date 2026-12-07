@@ -181,8 +181,10 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #status-message { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #status-message.is-error, .form-error { color: var(--error); }
 #position { white-space: nowrap; font-family: var(--code-font); }
-.status select { min-width: 0; min-height: 26px; padding-block: 0; border-color: transparent; background: transparent; font-size: inherit; }
-#language { max-width: 50%; }
+.status :is(select, #language) { min-width: 0; min-height: 26px; padding-block: 0; border-color: transparent; background: transparent; font-size: inherit; }
+#language { max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#language-dialog { width: min(100% - 32px, 440px); }
+#language-results { width: 100%; max-height: 32dvh; }
 
 dialog {
   background: var(--surface);
