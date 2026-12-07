@@ -93,6 +93,11 @@ const shortcuts = createShortcuts({
 let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
+let watchingFiles = false;
+let watchedFiles = "";
+let refreshTimer: number | undefined;
+let recheckAllFiles = false;
+const pendingDiskPaths = new Set<string>();
 
 function insertIndentation(editor: EditorView): boolean {
   const { state } = editor;
@@ -262,8 +267,10 @@ function updateTab(tab: Tab) {
   element.item.classList.toggle("is-active", active);
   element.item.classList.toggle("is-dirty", changed);
   element.title.data = entry.label;
-  element.name.title = entry.backing.kind === "file" ? entry.backing.path : entry.label;
-  element.name.setAttribute("aria-label", `${entry.label}${changed ? ", unsaved" : ""}`);
+  const path = entry.backing.kind === "file" ? entry.backing.path : entry.label;
+  const diskStatus = tab.diskError ? "file unavailable on disk" : tab.conflict ? "changed on disk" : "";
+  element.name.title = tab.diskError ? `${path}\n${tab.diskError}` : diskStatus ? `${path}\n${diskStatus}` : path;
+  element.name.setAttribute("aria-label", `${entry.label}${changed ? ", unsaved" : ""}${diskStatus ? `, ${diskStatus}` : ""}`);
   element.name.setAttribute("aria-selected", String(active));
   element.name.tabIndex = active ? 0 : -1;
   element.close.setAttribute("aria-label", `Close ${entry.label}`);
@@ -360,7 +367,7 @@ function render() {
   const active = workspace.active;
   const next = active?.state ? active : null;
   const switched = renderedTab !== next;
-  if (switched) {
+  if (switched || (next?.state && next.state !== view.state)) {
     if (renderedTab) {
       scrollPositions.set(renderedTab, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
     }
@@ -373,7 +380,7 @@ function render() {
       editorHost.hidden = false;
       const scroll = scrollPositions.get(next);
       if (scroll) view.scrollDOM.scrollTo(scroll.left, scroll.top);
-      if (!document.querySelector("dialog[open]")) view.focus();
+      if (switched && !document.querySelector("dialog[open]")) view.focus();
     }
   }
   editorHost.hidden = !next;
@@ -395,6 +402,36 @@ function render() {
   previewToggle.setAttribute("aria-pressed", String(showPreview));
   queuePreview();
   updatePosition();
+  if (watchingFiles && watchedFiles !== JSON.stringify(workspace.filePaths())) scheduleFileRefresh(null);
+}
+
+function scheduleFileRefresh(paths: string[] | null) {
+  if (paths) {
+    for (const path of workspace.filePaths(paths)) pendingDiskPaths.add(path);
+    if (!pendingDiskPaths.size) return;
+  } else {
+    recheckAllFiles = true;
+  }
+  if (refreshTimer !== undefined) return;
+  refreshTimer = window.setTimeout(() => {
+    void workspace.run(async () => {
+      refreshTimer = undefined;
+      const refreshAll = recheckAllFiles;
+      const changed = refreshAll ? null : new Set(pendingDiskPaths);
+      recheckAllFiles = false;
+      pendingDiskPaths.clear();
+      if (refreshAll) {
+        const files = workspace.filePaths();
+        watchedFiles = JSON.stringify(files);
+        try {
+          await invoke("watch_files", { paths: files });
+        } catch (error) {
+          notify(`Could not watch open files: ${String(error)}`, true);
+        }
+      }
+      await workspace.refreshFiles(changed);
+    });
+  }, 150);
 }
 
 function queuePreview() {
@@ -722,10 +759,14 @@ async function start() {
     if (renderedTab) view.focus();
     await Promise.all([
       listen("launch-files", () => void workspace.run(launchFiles)),
+      listen<string[] | null>("disk-files-changed", ({ payload }) => scheduleFileRefresh(payload)),
       appWindow.onDragDropEvent(({ payload }) => {
         if (payload.type === "drop" && !busy) void workspace.run(() => workspace.openFiles(payload.paths));
       }),
     ]);
+    watchingFiles = true;
+    window.addEventListener("focus", () => scheduleFileRefresh(null));
+    scheduleFileRefresh(null);
     void workspace.run(launchFiles);
     scheduleUpdateCheck();
   } catch (error) {

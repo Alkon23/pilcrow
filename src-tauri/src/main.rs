@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod file_watch;
 mod files;
 mod window_geometry;
 
@@ -40,6 +41,7 @@ fn main() {
     let context = tauri::generate_context!();
     let mut builder = tauri::Builder::default()
         .manage(LaunchFiles(Mutex::new(initial_files)))
+        .manage(file_watch::FileWatch::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             let pending = app.state::<LaunchFiles>();
             pending
@@ -91,6 +93,8 @@ fn main() {
             files::draft,
             files::recovery,
             files::open_text,
+            files::refresh_text,
+            file_watch::watch_files,
             files::inspect_text,
             files::save_text,
             take_launch_files,

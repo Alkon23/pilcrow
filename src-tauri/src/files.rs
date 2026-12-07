@@ -434,18 +434,43 @@ fn encode(text: &str, format: TextFormat) -> Vec<u8> {
 #[tauri::command]
 pub async fn open_text(path: PathBuf) -> Result<OpenedText, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let bytes = read_bytes(&path).map_err(|error| message("Could not open", &path, error))?;
-        let (text, format) =
-            decode(&bytes).map_err(|error| message("Could not open", &path, error))?;
-        Ok(OpenedText {
-            path: path.to_string_lossy().into_owned(),
-            text,
-            format,
-            fingerprint: fingerprint(&bytes),
-        })
+        let (bytes, fingerprint) = read_snapshot(&path)?;
+        open_snapshot(path, bytes, fingerprint)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn refresh_text(
+    path: PathBuf,
+    expected: Option<String>,
+) -> Result<Option<OpenedText>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, fingerprint) = read_snapshot(&path)?;
+        if expected.as_deref() == Some(fingerprint.as_str()) {
+            return Ok(None);
+        }
+        open_snapshot(path, bytes, fingerprint).map(Some)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn read_snapshot(path: &Path) -> Result<(Vec<u8>, String), String> {
+    let bytes = read_bytes(path).map_err(|error| message("Could not open", path, error))?;
+    let fingerprint = fingerprint(&bytes);
+    Ok((bytes, fingerprint))
+}
+
+fn open_snapshot(path: PathBuf, bytes: Vec<u8>, fingerprint: String) -> Result<OpenedText, String> {
+    let (text, format) = decode(&bytes).map_err(|error| message("Could not open", &path, error))?;
+    Ok(OpenedText {
+        path: path.to_string_lossy().into_owned(),
+        text,
+        format,
+        fingerprint,
+    })
 }
 
 fn current_fingerprint(path: &Path) -> Result<Option<String>, String> {

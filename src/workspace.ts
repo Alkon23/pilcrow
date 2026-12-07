@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { EditorState } from "@codemirror/state";
+import { EditorSelection, type EditorState } from "@codemirror/state";
 import { detectLanguage, isLanguage, type LanguageId } from "./languages";
 
 type Draft = { kind: "draft"; folder: string };
@@ -36,6 +36,7 @@ export type Tab = {
   fingerprint: string | null;
   format: TextFormat;
   conflict: boolean;
+  diskError?: string;
   backupTimer?: number;
   autoSaveTimer?: number;
 };
@@ -266,6 +267,77 @@ export class Workspace {
     tab.format = data.format;
   }
 
+  filePaths(affectedPaths?: string[]): string[] {
+    const files = this.tabs.flatMap(({ entry: { backing }, state }) =>
+      backing.kind === "file" && state ? [backing.path] : [],
+    );
+    if (!affectedPaths) return files;
+    const affected = affectedPaths.map(pathKey);
+    return files.filter((file) => {
+      const path = pathKey(file);
+      return affected.some((changed) => changed === path || path.startsWith(`${changed}\\`));
+    });
+  }
+
+  async refreshFiles(paths: Set<string> | null): Promise<void> {
+    for (const tab of this.tabs) {
+      const { backing } = tab.entry;
+      if (backing.kind !== "file" || !tab.state) continue;
+      if (paths && !paths.has(backing.path)) continue;
+
+      let file: OpenedText | null;
+      try {
+        file = await invoke<OpenedText | null>("refresh_text", { path: backing.path, expected: tab.fingerprint });
+      } catch (error) {
+        const detail = String(error);
+        if (tab.diskError !== detail) {
+          tab.diskError = detail;
+          this.scheduleAutoSave(tab);
+          this.hooks.notify(`${tab.entry.label} could not be refreshed. The editor kept its contents.`, true);
+          this.hooks.changed();
+        }
+        continue;
+      }
+
+      const hadDiskError = tab.diskError !== undefined;
+      const wasBlocked = tab.conflict || hadDiskError;
+      tab.diskError = undefined;
+      // Typing can continue while the read is in flight, even though workspace jobs are queued.
+      if (file && hasChanges(tab)) {
+        if (!tab.conflict) {
+          tab.conflict = true;
+          this.scheduleAutoSave(tab);
+          this.hooks.notify(`${tab.entry.label} changed on disk. Your unsaved edits were kept.`, true);
+          this.hooks.changed();
+        } else if (hadDiskError) {
+          this.hooks.changed();
+        }
+        continue;
+      }
+
+      tab.conflict = false;
+      if (file) {
+        const previous = tab.state;
+        if (previous.doc.toString() !== file.text) {
+          const next = this.hooks.makeState(file.text);
+          const position = (offset: number) => {
+            const oldLine = previous.doc.lineAt(offset);
+            const newLine = next.doc.line(Math.min(oldLine.number, next.doc.lines));
+            return newLine.from + Math.min(offset - oldLine.from, newLine.length);
+          };
+          const ranges = previous.selection.ranges.map(({ anchor, head }) =>
+            EditorSelection.range(position(anchor), position(head)),
+          );
+          tab.state = next.update({ selection: EditorSelection.create(ranges, previous.selection.mainIndex) }).state;
+        }
+        tab.fingerprint = file.fingerprint;
+        tab.format = file.format;
+      }
+      if (wasBlocked) this.scheduleAutoSave(tab);
+      if (file || wasBlocked) this.hooks.changed();
+    }
+  }
+
   edit(tab: Tab): void {
     tab.revision++;
     this.scheduleBackup(tab);
@@ -282,10 +354,10 @@ export class Workspace {
 
   private scheduleAutoSave(tab: Tab): void {
     window.clearTimeout(tab.autoSaveTimer);
-    if (!this.config.autoSave || tab.entry.backing.kind !== "file" || tab.conflict || !hasChanges(tab)) return;
+    if (!this.config.autoSave || tab.entry.backing.kind !== "file" || tab.conflict || tab.diskError || !hasChanges(tab)) return;
     tab.autoSaveTimer = window.setTimeout(() => {
       void this.run(async () => {
-        if (this.config.autoSave && this.tabs.includes(tab) && tab.entry.backing.kind === "file" && !tab.conflict) {
+        if (this.config.autoSave && this.tabs.includes(tab) && tab.entry.backing.kind === "file" && !tab.conflict && !tab.diskError) {
           await this.saveTab(tab, false, false);
         }
       });
@@ -399,6 +471,7 @@ export class Workspace {
     tab.fingerprint = result.fingerprint;
     tab.savedRevision = revision;
     tab.conflict = false;
+    tab.diskError = undefined;
     if (tab.revision === revision) await this.removeRecord(tab);
     else {
       tab.backupRevision = revision;
