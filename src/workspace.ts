@@ -22,6 +22,7 @@ export type Config = {
   autoSave: boolean;
   draftFolder: string;
   lineWrapping: boolean;
+  showMinimap: boolean;
   indentationByLanguage: Record<string, unknown>;
   [key: string]: unknown;
 };
@@ -51,6 +52,7 @@ type Hooks = {
 const defaultFormat: TextFormat = { encoding: "utf8", lineEnding: "lf" };
 const defaultConfig: Config = {
   version: 1, autoUpdate: true, autoSave: false, draftFolder: "drafts", indentationByLanguage: {}, lineWrapping: false,
+  showMinimap: false,
 };
 const validId = /^[a-f\d-]{36}$/i;
 const pathName = (path: string) => path.split(/[\\/]/).at(-1) || path;
@@ -81,6 +83,7 @@ function readConfig(value: unknown): Config {
     autoSave: config.autoSave === true,
     autoUpdate: config.autoUpdate !== false,
     lineWrapping: config.lineWrapping === true,
+    showMinimap: config.showMinimap === true,
     draftFolder: typeof config.draftFolder === "string" && config.draftFolder ? config.draftFolder : defaultConfig.draftFolder,
     indentationByLanguage: record(config.indentationByLanguage),
   };

@@ -2,7 +2,7 @@ import { Compartment, countColumn, EditorSelection, EditorState, findColumn, typ
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, runScopeHandlers, type Command, type MouseSelectionStyle } from "@codemirror/view";
 import { history, indentMore, isolateHistory } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
-import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -12,6 +12,7 @@ import { detectLanguage, getLanguage, isLanguage, languageChoices, type Language
 import { alignMarkdownTables } from "./align-tables";
 import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
+import { attachMinimap } from "./minimap";
 import { Workspace, hasChanges, isIndentation, languageOf, type Choice, type Tab } from "./workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
@@ -96,6 +97,7 @@ const shortcuts = createShortcuts({
 }, refreshShortcuts, notify);
 let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
+const minimap = attachMinimap(view, byId("minimap"), highlight);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
 let watchingFiles = false;
 let watchedFiles = "";
@@ -226,6 +228,9 @@ function makeState(text: string): EditorState {
         const tab = renderedTab;
         if (!tab) return;
         tab.state = update.state;
+        if (update.docChanged || update.geometryChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+          minimap.refresh();
+        }
         if (update.docChanged) {
           workspace.edit(tab);
           updateTab(tab);
@@ -403,6 +408,7 @@ function render() {
   if (next && view.lineWrapping !== workspace.config.lineWrapping) {
     view.dispatch({ effects: wrappingMode.reconfigure(workspace.config.lineWrapping ? EditorView.lineWrapping : []) });
   }
+  minimap.setVisible(Boolean(next) && workspace.config.showMinimap);
   previewToggle.hidden = !active || languageOf(active) !== "markdown";
   previewToggle.disabled = !next;
   const showPreview = Boolean(next?.preview) && !previewToggle.hidden;
@@ -755,6 +761,7 @@ byId("settings").onclick = () => {
   byId<HTMLInputElement>("auto-update").checked = workspace.config.autoUpdate;
   byId<HTMLInputElement>("auto-save").checked = workspace.config.autoSave;
   byId<HTMLInputElement>("line-wrapping").checked = workspace.config.lineWrapping;
+  byId<HTMLInputElement>("show-minimap").checked = workspace.config.showMinimap;
   byId<HTMLInputElement>("draft-folder").value = workspace.config.draftFolder;
   byId("settings-error").textContent = "";
   settings.showModal();
@@ -774,6 +781,7 @@ settingsForm.onsubmit = (event) => {
         autoUpdate: byId<HTMLInputElement>("auto-update").checked,
         autoSave: byId<HTMLInputElement>("auto-save").checked,
         lineWrapping: byId<HTMLInputElement>("line-wrapping").checked,
+        showMinimap: byId<HTMLInputElement>("show-minimap").checked,
         draftFolder: byId<HTMLInputElement>("draft-folder").value.trim(),
       });
       render();

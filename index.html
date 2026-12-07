@@ -41,6 +41,12 @@
     <main id="workspace">
       <div id="editor-pane" role="tabpanel" aria-label="Editor">
         <div id="editor"></div>
+        <div id="minimap" aria-hidden="true" hidden>
+          <svg width="100%" height="100%">
+            <g class="minimap-text"></g>
+            <rect class="minimap-viewport" width="100%"></rect>
+          </svg>
+        </div>
         <section id="placeholder" aria-live="polite">
           <p id="placeholder-message">Opening pilcrow…</p>
           <button id="retry" type="button" hidden>Try again</button>
@@ -93,6 +99,10 @@
         <label class="toggle-row">
           <span><strong>Wrap long lines</strong><small>Wrap text on screen without changing the file.</small></span>
           <input id="line-wrapping" type="checkbox">
+        </label>
+        <label class="toggle-row">
+          <span><strong>Show minimap</strong><small>Click or drag the document overview to scroll.</small></span>
+          <input id="show-minimap" type="checkbox">
         </label>
         <label class="field" for="draft-folder">
           <strong>Draft folder</strong>

@@ -152,7 +152,8 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .icon-button { font-size: 20px; line-height: 1; padding-inline: 8px; }
 
 #workspace { display: flex; min-height: 0; overflow: hidden; background: var(--surface); }
-#editor-pane { min-width: 0; min-height: 0; flex: 1; position: relative; }
+#editor-pane { display: flex; min-width: 0; min-height: 0; flex: 1; position: relative; }
+#editor { flex: 1; min-width: 0; }
 #editor, .cm-editor { height: 100%; }
 #editor .cm-editor.cm-focused { outline: none; }
 #editor .cm-scroller { font: 14px/1.55 var(--code-font); }
@@ -184,6 +185,20 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 }
 #editor .cm-matchingBracket, #editor .cm-searchMatch { background: var(--selection); color: var(--text); outline: 1px solid var(--strong-edge); }
 #editor .cm-searchMatch.cm-searchMatch-selected { background: var(--accent-fill); color: var(--on-accent); outline: none; }
+#minimap {
+  flex: 0 0 clamp(44px, 16%, 100px);
+  min-height: 0;
+  position: relative;
+  border-left: 1px solid var(--divider);
+  background: var(--inset);
+  cursor: pointer;
+  touch-action: none;
+}
+#minimap:active { cursor: grabbing; }
+#minimap svg { position: absolute; inset: 0; pointer-events: none; }
+.minimap-text { fill: none; color: var(--muted); opacity: 0.8; }
+.minimap-text path { stroke: currentColor; }
+.minimap-viewport { fill: var(--accent-text); opacity: 0.20; }
 #placeholder { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; padding: 24px; text-align: center; color: var(--muted); }
 
 #preview-divider {
