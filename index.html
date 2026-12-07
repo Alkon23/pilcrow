@@ -72,13 +72,19 @@
           <small id="draft-hint">Relative to ~/.pilcrow. Open drafts stay in their original folder.</small>
         </label>
         <p id="settings-error" class="form-error" role="alert"></p>
-        <div class="dialog-actions">
+        <div class="dialog-actions settings-tools">
           <button id="edit-theme" type="button">Edit theme…</button>
           <button id="edit-shortcuts" type="button">Shortcuts…</button>
-          <button id="check-updates" type="button">Check for updates</button>
-          <span class="spacer"></span>
-          <button id="cancel-settings" type="button">Cancel</button>
-          <button class="primary" type="submit">Save settings</button>
+        </div>
+        <div class="settings-footer">
+          <div class="settings-update">
+            <button id="check-updates" type="button">Check for updates</button>
+            <small id="app-version" hidden></small>
+          </div>
+          <div class="settings-submit">
+            <button id="cancel-settings" type="button">Cancel</button>
+            <button class="primary" type="submit">Apply</button>
+          </div>
         </div>
       </form>
     </dialog>

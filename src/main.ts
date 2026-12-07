@@ -4,6 +4,7 @@ import { history, indentMore, isolateHistory } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -604,6 +605,11 @@ byId("cancel-settings").onclick = () => settings.close();
 byId("edit-theme").onclick = () => themeEditor.open();
 byId("edit-shortcuts").onclick = () => shortcuts.open();
 byId("check-updates").onclick = () => { settings.close(); void checkUpdates(true); };
+void getVersion().then((version) => {
+  const label = byId("app-version");
+  label.textContent = `Version ${version}`;
+  label.hidden = false;
+}).catch(console.error);
 settingsForm.onsubmit = (event) => {
   event.preventDefault();
   if (settingsForm.inert) return;
