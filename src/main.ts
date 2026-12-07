@@ -603,24 +603,52 @@ function refreshShortcuts() {
   render();
 }
 
-const fileActions = byId("file-actions");
-const fileMenu = byId("file-menu");
-const fileToggle = byId<HTMLButtonElement>("file-toggle");
+function bindToolbarDropdown(id: string, beforeOpen?: () => void) {
+  const actions = byId(`${id}-actions`);
+  const panel = byId(`${id}-menu`);
+  const toggle = byId<HTMLButtonElement>(`${id}-toggle`);
+
+  function close(restoreFocus = false) {
+    if (panel.hidden) return;
+    panel.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    if (restoreFocus) toggle.focus();
+  }
+
+  toggle.onclick = (event) => {
+    if (!panel.hidden) {
+      close();
+      return;
+    }
+    beforeOpen?.();
+    panel.hidden = false;
+    toggle.setAttribute("aria-expanded", "true");
+    if (event.detail === 0) panel.querySelector<HTMLElement>("button, a[href]")?.focus();
+  };
+  actions.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || panel.hidden) return;
+    event.preventDefault();
+    close(true);
+  });
+  actions.addEventListener("focusout", (event) => {
+    if (!(event.relatedTarget instanceof Node) || !actions.contains(event.relatedTarget)) close();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (event.target instanceof Node && !actions.contains(event.target)) close();
+  });
+  panel.addEventListener("click", (event) => {
+    if (event.target instanceof Element && event.target.closest("button, a[href]")) {
+      close(panel.contains(document.activeElement));
+    }
+  }, { capture: true });
+
+  return close;
+}
+
 const recentDocuments = byId("recent-documents");
 const recentItems = byId("recent-items");
 
-function closeFileMenu(restoreFocus = false) {
-  if (fileMenu.hidden) return;
-  fileMenu.hidden = true;
-  fileToggle.setAttribute("aria-expanded", "false");
-  if (restoreFocus) fileToggle.focus();
-}
-
-fileToggle.onclick = (event) => {
-  if (!fileMenu.hidden) {
-    closeFileMenu();
-    return;
-  }
+const closeFileMenu = bindToolbarDropdown("file", () => {
   recentDocuments.hidden = workspace.recentDocuments.length === 0;
   recentItems.replaceChildren(...workspace.recentDocuments.map((path) => {
     const button = document.createElement("button");
@@ -633,24 +661,22 @@ fileToggle.onclick = (event) => {
     button.onclick = () => void workspace.run(() => workspace.openFiles([path]));
     return button;
   }));
-  fileMenu.hidden = false;
-  fileToggle.setAttribute("aria-expanded", "true");
-  if (event.detail === 0) fileMenu.querySelector("button")?.focus();
-};
-fileActions.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || fileMenu.hidden) return;
+});
+const closeAboutMenu = bindToolbarDropdown("about");
+
+const githubLink = byId<HTMLAnchorElement>("github-link");
+githubLink.onclick = (event) => {
   event.preventDefault();
-  closeFileMenu(true);
-});
-fileActions.addEventListener("focusout", (event) => {
-  if (!(event.relatedTarget instanceof Node) || !fileActions.contains(event.relatedTarget)) closeFileMenu();
-});
-document.addEventListener("pointerdown", (event) => {
-  if (event.target instanceof Node && !fileActions.contains(event.target)) closeFileMenu();
-});
-fileMenu.addEventListener("click", (event) => {
-  if (event.target instanceof Element && event.target.closest("button")) closeFileMenu(fileMenu.contains(document.activeElement));
-}, { capture: true });
+  void import("@tauri-apps/plugin-opener")
+    .then(({ openUrl }) => openUrl(githubLink.href))
+    .catch((error: unknown) => notify(`Could not open GitHub: ${String(error)}`, true));
+};
+byId("check-updates").onclick = () => void checkUpdates(true);
+void getVersion().then((version) => {
+  const label = byId("app-version");
+  label.textContent = `Version ${version}`;
+  label.hidden = false;
+}).catch(console.error);
 
 byId("new").onclick = byId("new-tab").onclick = () => void workspace.run(() => workspace.newDraft());
 byId("open").onclick = () => void workspace.run(() => workspace.pickFiles());
@@ -693,6 +719,7 @@ window.addEventListener("keydown", (event) => {
   const scope = field === "search" ? "find-input" : field === "replace" ? "replace-input" : null;
   if (runScopeHandlers(view, event, "application")) {
     closeFileMenu();
+    closeAboutMenu();
   } else {
     if (!scope) return;
     if (!runScopeHandlers(view, event, scope)) {
@@ -716,12 +743,6 @@ byId("settings").onclick = () => {
 byId("cancel-settings").onclick = () => settings.close();
 byId("edit-theme").onclick = () => themeEditor.open();
 byId("edit-shortcuts").onclick = () => shortcuts.open();
-byId("check-updates").onclick = () => { settings.close(); void checkUpdates(true); };
-void getVersion().then((version) => {
-  const label = byId("app-version");
-  label.textContent = `Version ${version}`;
-  label.hidden = false;
-}).catch(console.error);
 settingsForm.onsubmit = (event) => {
   event.preventDefault();
   if (settingsForm.inert) return;

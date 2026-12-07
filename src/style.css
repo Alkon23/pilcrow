@@ -71,8 +71,8 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .toolbar button { min-height: 26px; padding: 0 8px; }
 #preview-toggle { margin-inline-start: auto; }
 .toolbar button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--selection); color: var(--text); }
-#file-actions { position: relative; }
-#file-menu {
+.toolbar-dropdown { position: relative; }
+.toolbar-panel {
   position: absolute;
   z-index: 1;
   inset: calc(100% + 4px) auto auto 0;
@@ -84,7 +84,22 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   border-radius: 7px;
   background: var(--surface);
 }
-#file-menu button { text-align: left; }
+.toolbar-panel button { text-align: left; }
+#about-menu { min-width: max-content; }
+#github-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--label);
+  text-decoration: none;
+}
+#github-link:hover { background: var(--control-hover); color: var(--text); }
+#app-version { padding: 3px 8px; }
 #file-menu:has(#recent-documents:not([hidden])) {
   grid-template-columns: minmax(0, 1fr);
   width: min(440px, calc(100vw - 24px));
@@ -218,11 +233,7 @@ dialog small, .muted { display: block; color: var(--muted); }
 .dialog-heading h1 { margin: 0; }
 .dialog-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 12px; }
 .settings-tools { justify-content: flex-start; }
-.settings-footer, .settings-update, .settings-submit { display: flex; align-items: center; gap: 8px; }
-.settings-footer { justify-content: space-between; margin-top: 20px; }
-.settings-update { min-width: 0; }
-.settings-footer button { flex-shrink: 0; }
-#app-version { overflow-wrap: anywhere; }
+.settings-submit { margin-top: 20px; }
 .spacer { flex: 1; }
 .form-error:empty { display: none; }
 .shortcut-rows { max-height: 48dvh; overflow-y: auto; padding: 4px; }

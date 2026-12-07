@@ -8,9 +8,9 @@
   </head>
   <body>
     <header class="toolbar" aria-label="Editor commands">
-      <div id="file-actions">
+      <div id="file-actions" class="toolbar-dropdown">
         <button id="file-toggle" type="button" aria-controls="file-menu" aria-expanded="false">File</button>
-        <div id="file-menu" role="group" aria-label="File commands" hidden>
+        <div id="file-menu" class="toolbar-panel" role="group" aria-label="File commands" hidden>
           <button id="new" type="button" title="Ctrl+N">New</button>
           <button id="open" type="button" title="Ctrl+O">Open…</button>
           <button id="save" type="button" title="Ctrl+S" disabled>Save</button>
@@ -24,7 +24,15 @@
       </div>
       <button id="find" type="button" title="Ctrl+F" disabled>Find</button>
       <button id="settings" type="button">Settings</button>
-      <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Preview</button>
+      <div id="about-actions" class="toolbar-dropdown">
+        <button id="about-toggle" type="button" aria-controls="about-menu" aria-expanded="false">About</button>
+        <div id="about-menu" class="toolbar-panel" role="group" aria-labelledby="about-toggle" hidden>
+          <a id="github-link" href="https://github.com/Alkon23/pilcrow">GitHub <span aria-hidden="true">↗</span></a>
+          <span id="app-version" hidden></span>
+          <button id="check-updates" type="button">Check for updates</button>
+        </div>
+      </div>
+      <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
     </header>
     <nav class="tabs-bar" aria-label="Open documents">
       <div id="tabs" role="tablist" aria-label="Documents"></div>
@@ -96,15 +104,9 @@
           <button id="edit-theme" type="button">Edit theme…</button>
           <button id="edit-shortcuts" type="button">Shortcuts…</button>
         </div>
-        <div class="settings-footer">
-          <div class="settings-update">
-            <button id="check-updates" type="button">Check for updates</button>
-            <small id="app-version" hidden></small>
-          </div>
-          <div class="settings-submit">
-            <button id="cancel-settings" type="button">Cancel</button>
-            <button class="primary" type="submit">Apply</button>
-          </div>
+        <div class="dialog-actions settings-submit">
+          <button id="cancel-settings" type="button">Cancel</button>
+          <button class="primary" type="submit">Apply</button>
         </div>
       </form>
     </dialog>
