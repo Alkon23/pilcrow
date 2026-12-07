@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_version:
+        description: "Release version (e.g. v0.2.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -13,6 +23,31 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release version
+        id: version
+        shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.tag_version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $current = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            if ($env:GITHUB_REF_TYPE -ne 'branch') { throw 'Select a branch to release from.' }
+            if ($env:REQUESTED_VERSION.Trim() -cnotmatch '^v?((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))$') {
+              throw 'Enter a version such as v0.2.0 (major.minor.patch).'
+            }
+            $version = $Matches[1]
+            $tag = "v$version"
+            if (git ls-remote --refs origin "refs/tags/$tag") { throw "Git tag $tag already exists." }
+            $releaseTags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[].tag_name'
+            if ($releaseTags -ccontains $tag) { throw "A GitHub release or draft for $tag already exists." }
+          } else {
+            $version = $current
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -cne "v$version") { throw 'The tag must match the app version.' }
+          }
+          "version=$version", "tag=$tag" | Add-Content $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -20,14 +55,32 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+      - name: Update project versions
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:RELEASE_VERSION
+          npm version $version --no-git-tag-version --allow-same-version --ignore-scripts
+
+          # Change only the root crate version; leave all resolved dependencies locked.
+          function Update-VersionLine($file, $pattern) {
+            $path = (Resolve-Path $file).Path
+            $text = [IO.File]::ReadAllText($path)
+            if ([regex]::Matches($text, $pattern).Count -ne 1) { throw "Expected one project version in $file." }
+            [IO.File]::WriteAllText($path, [regex]::Replace($text, $pattern, "`${1}$version`$2"))
+          }
+          Update-VersionLine src-tauri/Cargo.toml '(?m)(^\[package\]\r?\nname = "pilcrow"\r?\nversion = ")[^"]+(")'
+          Update-VersionLine src-tauri/Cargo.lock '(?m)(^\[\[package\]\]\r?\nname = "pilcrow"\r?\nversion = ")[^"]+(")'
+          Update-VersionLine src-tauri/tauri.conf.json '(?m)(^  "version": ")[^"]+(")'
       - run: npm ci
-      - name: Configure updater and validate release version
+      - name: Configure updater
         shell: pwsh
         env:
           UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: |
-          $app = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
-          if ($env:GITHUB_REF_NAME -ne "v$($app.version)") { throw 'The tag must match the app version.' }
           if ([string]::IsNullOrWhiteSpace($env:UPDATER_PUBLIC_KEY)) { throw 'Set the TAURI_UPDATER_PUBLIC_KEY repository variable.' }
           @{
             bundle = @{ createUpdaterArtifacts = $true }
@@ -43,9 +96,70 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        id: build
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: pilcrow ${{ github.ref_name }}
+          # Manual runs build first; they publish refs only after the bundle is ready.
+          tagName: ${{ github.event_name == 'push' && steps.version.outputs.tag || '' }}
+          releaseName: ${{ github.event_name == 'push' && format('pilcrow {0}', steps.version.outputs.tag) || '' }}
           releaseDraft: true
           updaterJsonPreferNsis: true
           args: --target x86_64-pc-windows-msvc --config src-tauri/tauri.release.json -- --locked
+      - name: Prepare manual release assets
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          ARTIFACT_PATHS: ${{ steps.build.outputs.artifactPaths }}
+        run: |
+          $expected = "pilcrow_$($env:RELEASE_VERSION)_x64-setup.exe"
+          $paths = ConvertFrom-Json $env:ARTIFACT_PATHS
+          $installers = @($paths | Where-Object { (Split-Path $_ -Leaf) -ceq $expected })
+          if ($installers.Count -ne 1) { throw "Expected one Windows installer named $expected." }
+          $installer = $installers[0]
+          $signature = (Get-Content -LiteralPath "$installer.sig" -Raw).Trim()
+          if (!$signature) { throw 'The installer signature is empty.' }
+
+          $assets = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\pilcrow-release"
+          Copy-Item -LiteralPath $installer, "$installer.sig" -Destination $assets.FullName
+          @{
+            version = $env:RELEASE_VERSION
+            platforms = @{
+              'windows-x86_64' = @{
+                url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$expected"
+                signature = $signature
+              }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $assets.FullName 'latest.json')
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: pilcrow-${{ steps.version.outputs.tag }}-release-assets
+          path: ${{ runner.temp }}/pilcrow-release/
+          if-no-files-found: error
+      - name: Push release commit and tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $tagRef = "refs/tags/$env:RELEASE_TAG"
+          if (git ls-remote --refs origin $tagRef) { throw "Git tag $env:RELEASE_TAG already exists." }
+          $releaseTags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[].tag_name'
+          if ($releaseTags -ccontains $env:RELEASE_TAG) { throw "A GitHub release or draft for $env:RELEASE_TAG already exists." }
+          $files = @('package.json', 'package-lock.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'src-tauri/tauri.conf.json')
+          if (git status --porcelain -- $files) {
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Release $env:RELEASE_TAG" -- $files
+          }
+          git push --atomic origin "HEAD:$env:GITHUB_REF" "HEAD:$tagRef"
+      - name: Create draft release
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          $files = (Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\pilcrow-release" -File).FullName
+          gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "pilcrow $env:RELEASE_TAG" --notes= @files
