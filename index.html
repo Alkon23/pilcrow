@@ -15,6 +15,11 @@
           <button id="open" type="button" title="Ctrl+O">Open…</button>
           <button id="save" type="button" title="Ctrl+S" disabled>Save</button>
           <button id="save-as" type="button" title="Ctrl+Shift+S" disabled>Save as…</button>
+          <div id="recent-documents" role="group" aria-labelledby="recent-heading" hidden>
+            <hr>
+            <div id="recent-heading">Recent documents</div>
+            <div id="recent-items"></div>
+          </div>
         </div>
       </div>
       <button id="find" type="button" title="Ctrl+F" disabled>Find</button>
@@ -42,8 +47,7 @@
     <footer class="status">
       <div id="status-message" role="status" title=""></div>
       <span id="position"></span>
-      <label class="sr-only" for="language">Document language</label>
-      <select id="language" disabled></select>
+      <button id="language" type="button" aria-haspopup="dialog" aria-controls="language-dialog" disabled>Language</button>
       <label class="sr-only" for="indentation">Indentation for this language</label>
       <select id="indentation" title="Indentation for this language" disabled>
         <option value="tab">Tab</option>
@@ -51,6 +55,22 @@
         <option value="4">4 spaces</option>
       </select>
     </footer>
+    <dialog id="language-dialog" aria-labelledby="language-title">
+      <form id="language-form">
+        <h1 id="language-title">Document language</h1>
+        <label class="field" for="language-search">
+          <strong>Search languages</strong>
+          <input id="language-search" type="search" placeholder="Name, alias, or extension" autocomplete="off" spellcheck="false" autofocus>
+        </label>
+        <label class="sr-only" for="language-results">Matching languages</label>
+        <select id="language-results" size="8"></select>
+        <p id="language-empty" class="muted" role="status" hidden>No matching languages.</p>
+        <div class="dialog-actions">
+          <button id="cancel-language" type="button">Cancel</button>
+          <button id="apply-language" class="primary" type="submit">Apply</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="settings-dialog" aria-labelledby="settings-title">
       <form id="settings-form">
         <h1 id="settings-title">Settings</h1>

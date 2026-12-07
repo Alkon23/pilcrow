@@ -85,6 +85,16 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   background: var(--surface);
 }
 #file-menu button { text-align: left; }
+#file-menu:has(#recent-documents:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr);
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
+}
+#recent-documents hr { border: 0; border-top: 1px solid var(--divider); margin: 4px; }
+#recent-heading { padding: 3px 8px; }
+#recent-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+#recent-items button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; }
 .tabs-bar { min-height: 37px; border-block: 1px solid var(--divider); padding: 0 8px; }
 #tabs { display: flex; align-items: stretch; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .tab-item {

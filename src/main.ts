@@ -606,6 +606,8 @@ function refreshShortcuts() {
 const fileActions = byId("file-actions");
 const fileMenu = byId("file-menu");
 const fileToggle = byId<HTMLButtonElement>("file-toggle");
+const recentDocuments = byId("recent-documents");
+const recentItems = byId("recent-items");
 
 function closeFileMenu(restoreFocus = false) {
   if (fileMenu.hidden) return;
@@ -619,6 +621,18 @@ fileToggle.onclick = (event) => {
     closeFileMenu();
     return;
   }
+  recentDocuments.hidden = workspace.recentDocuments.length === 0;
+  recentItems.replaceChildren(...workspace.recentDocuments.map((path) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.title = path;
+    const label = document.createElement("bdi");
+    label.dir = "ltr";
+    label.textContent = path;
+    button.append(label);
+    button.onclick = () => void workspace.run(() => workspace.openFiles([path]));
+    return button;
+  }));
   fileMenu.hidden = false;
   fileToggle.setAttribute("aria-expanded", "true");
   if (event.detail === 0) fileMenu.querySelector("button")?.focus();
@@ -635,7 +649,7 @@ document.addEventListener("pointerdown", (event) => {
   if (event.target instanceof Node && !fileActions.contains(event.target)) closeFileMenu();
 });
 fileMenu.addEventListener("click", (event) => {
-  if (event.target instanceof HTMLButtonElement) closeFileMenu(fileMenu.contains(document.activeElement));
+  if (event.target instanceof Element && event.target.closest("button")) closeFileMenu(fileMenu.contains(document.activeElement));
 }, { capture: true });
 
 byId("new").onclick = byId("new-tab").onclick = () => void workspace.run(() => workspace.newDraft());

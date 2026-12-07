@@ -55,6 +55,17 @@ const defaultConfig: Config = {
 const validId = /^[a-f\d-]{36}$/i;
 const pathName = (path: string) => path.split(/[\\/]/).at(-1) || path;
 const pathKey = (path: string) => path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
+const recentLimit = 10;
+
+function readRecent(paths: unknown): string[] {
+  const recent = new Map<string, string>();
+  for (const path of Array.isArray(paths) ? paths : []) {
+    if (typeof path !== "string" || !path.trim() || recent.has(pathKey(path))) continue;
+    recent.set(pathKey(path), path);
+    if (recent.size === recentLimit) break;
+  }
+  return [...recent.values()];
+}
 
 export function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -127,10 +138,12 @@ export function isIndentation(value: unknown): value is Indentation {
 
 export class Workspace {
   tabs: Tab[] = [];
+  recentDocuments: readonly string[] = [];
   active: Tab | null = null;
   config: Config = { ...defaultConfig };
   private queue = Promise.resolve();
   private canWriteSession = true;
+  private canWriteRecent = true;
 
   constructor(private readonly hooks: Hooks) {}
 
@@ -141,8 +154,11 @@ export class Workspace {
   }
 
   async initialize(applyTheme: (theme: unknown) => void, applyShortcuts: (shortcuts: unknown) => void, launchPaths: Promise<string[]>): Promise<void> {
-    const data = await invoke<{ config: unknown; session: unknown; theme: unknown; shortcuts: unknown; notices: string[] }>("load_workspace");
+    const data = await invoke<{ config: unknown; session: unknown; theme: unknown; shortcuts: unknown; recent: unknown; notices: string[] }>("load_workspace");
     this.config = readConfig(data.config);
+    const recent = record(data.recent);
+    this.canWriteRecent = data.recent === undefined || recent.version === 1;
+    this.recentDocuments = readRecent(recent.paths);
     applyTheme(data.theme);
     applyShortcuts(data.shortcuts);
     this.canWriteSession = data.session !== null && record(data.session).version === 1;
@@ -196,7 +212,12 @@ export class Workspace {
       try {
         const existing = this.findFile(path);
         if (existing) {
+          const retry = !existing.state && Boolean(existing.error);
           await this.select(existing);
+          if (retry) await this.loadTab(existing);
+          if (existing.state && existing.entry.backing.kind === "file") {
+            await this.rememberDocument(existing.entry.backing.path);
+          }
           continue;
         }
         const file = await invoke<OpenedText>("open_text", { path });
@@ -205,9 +226,21 @@ export class Workspace {
         });
         this.setContents(tab, file);
         await this.append(tab);
+        await this.rememberDocument(file.path);
       } catch (error) {
         this.hooks.notify(String(error), true);
       }
+    }
+  }
+
+  private async rememberDocument(path: string): Promise<void> {
+    const paths = readRecent([path, ...this.recentDocuments]);
+    this.recentDocuments = paths;
+    if (!this.canWriteRecent) return;
+    try {
+      await invoke("save_workspace", { kind: "recent", data: { version: 1, paths } });
+    } catch (error) {
+      this.hooks.notify(`Could not save recent documents: ${error}`, true);
     }
   }
 
@@ -480,6 +513,7 @@ export class Workspace {
     }
     this.hooks.notify(`Saved ${tab.entry.label}`);
     this.hooks.changed();
+    if (choosePath) await this.rememberDocument(path);
     return true;
   }
 

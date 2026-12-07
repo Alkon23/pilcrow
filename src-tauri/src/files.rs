@@ -77,6 +77,7 @@ pub enum WorkspaceFile {
     Theme,
     Session,
     Shortcuts,
+    Recent,
 }
 
 impl WorkspaceFile {
@@ -86,6 +87,7 @@ impl WorkspaceFile {
             Self::Theme => "theme.json",
             Self::Session => "session.json",
             Self::Shortcuts => "shortcuts.json",
+            Self::Recent => "recent.json",
         }
     }
 }
@@ -157,8 +159,14 @@ pub fn load_workspace(root: State<'_, UserData>) -> Result<Value, String> {
         json!({"version": 1, "bindings": {}}),
         &mut notices,
     );
+    let recent = read_state(
+        &root.0,
+        WorkspaceFile::Recent,
+        json!({"version": 1, "paths": []}),
+        &mut notices,
+    );
     Ok(
-        json!({ "config": config, "theme": theme, "session": session, "shortcuts": shortcuts, "notices": notices }),
+        json!({ "config": config, "theme": theme, "session": session, "shortcuts": shortcuts, "recent": recent, "notices": notices }),
     )
 }
 
