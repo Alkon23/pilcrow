@@ -11,10 +11,10 @@
       <div id="file-actions" class="toolbar-dropdown">
         <button id="file-toggle" type="button" aria-controls="file-menu" aria-expanded="false">File</button>
         <div id="file-menu" class="toolbar-panel" role="group" aria-label="File commands" hidden>
-          <button id="new" type="button" title="Ctrl+N">New</button>
-          <button id="open" type="button" title="Ctrl+O">Open…</button>
-          <button id="save" type="button" title="Ctrl+S" disabled>Save</button>
-          <button id="save-as" type="button" title="Ctrl+Shift+S" disabled>Save as…</button>
+          <button id="new" type="button">New <kbd aria-hidden="true" hidden></kbd></button>
+          <button id="open" type="button">Open… <kbd aria-hidden="true" hidden></kbd></button>
+          <button id="save" type="button" disabled>Save <kbd aria-hidden="true" hidden></kbd></button>
+          <button id="save-as" type="button" disabled>Save as… <kbd aria-hidden="true" hidden></kbd></button>
           <div id="recent-documents" role="group" aria-labelledby="recent-heading" hidden>
             <hr>
             <div id="recent-heading">Recent documents</div>
@@ -22,7 +22,7 @@
           </div>
         </div>
       </div>
-      <button id="find" type="button" title="Ctrl+F" disabled>Find</button>
+      <button id="find" type="button" disabled>Find</button>
       <button id="settings" type="button">Settings</button>
       <div id="about-actions" class="toolbar-dropdown">
         <button id="about-toggle" type="button" aria-controls="about-menu" aria-expanded="false">About</button>

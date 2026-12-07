@@ -598,10 +598,18 @@ function refreshShortcuts() {
     ["save", "saveFile", "Save"], ["save-as", "saveAs", "Save as"], ["find", "openSearchPanel", "Find"],
   ]) {
     const keys = shortcuts.label(action);
-    byId(id).title = keys ? `${label} (${keys})` : label;
+    const button = byId(id);
+    button.title = keys ? `${label} (${keys})` : label;
+    const hint = button.querySelector("kbd");
+    if (hint) {
+      hint.textContent = keys;
+      hint.hidden = !keys;
+    }
   }
   render();
 }
+
+let dismissToolbarDropdown: (() => void) | undefined;
 
 function bindToolbarDropdown(id: string, beforeOpen?: () => void) {
   const actions = byId(`${id}-actions`);
@@ -611,19 +619,30 @@ function bindToolbarDropdown(id: string, beforeOpen?: () => void) {
   function close(restoreFocus = false) {
     if (panel.hidden) return;
     panel.hidden = true;
+    dismissToolbarDropdown = undefined;
     toggle.setAttribute("aria-expanded", "false");
     if (restoreFocus) toggle.focus();
   }
 
-  toggle.onclick = (event) => {
-    if (!panel.hidden) {
-      close();
-      return;
-    }
+  function open() {
+    if (!panel.hidden) return;
+    dismissToolbarDropdown?.();
     beforeOpen?.();
     panel.hidden = false;
     toggle.setAttribute("aria-expanded", "true");
-    if (event.detail === 0) panel.querySelector<HTMLElement>("button, a[href]")?.focus();
+    dismissToolbarDropdown = () => close(panel.contains(document.activeElement));
+  }
+
+  actions.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "mouse") open();
+  });
+  actions.addEventListener("pointerleave", (event) => {
+    if (event.pointerType === "mouse" && !panel.contains(document.activeElement)) close();
+  });
+  toggle.onclick = (event) => {
+    if (event.detail !== 0) return;
+    open();
+    panel.querySelector<HTMLElement>("button, a[href]")?.focus();
   };
   actions.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || panel.hidden) return;

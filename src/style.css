@@ -75,22 +75,30 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .toolbar-panel {
   position: absolute;
   z-index: 1;
-  inset: calc(100% + 4px) auto auto 0;
+  inset: 100% auto auto 0;
   display: grid;
   gap: 2px;
-  min-width: 128px;
+  width: max-content;
+  min-width: 180px;
+  white-space: nowrap;
   padding: 4px;
   border: 1px solid var(--control-border);
   border-radius: 7px;
   background: var(--surface);
 }
 .toolbar-panel button { text-align: left; }
-#about-menu { min-width: max-content; }
-#github-link {
+.toolbar-panel button:has(> kbd:not([hidden])), #github-link {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 24px;
+}
+.toolbar-panel kbd {
+  color: var(--muted);
+  font: inherit;
+  text-align: right;
+}
+#github-link {
   min-height: 26px;
   padding: 0 8px;
   border: 1px solid transparent;
@@ -102,13 +110,13 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #app-version { padding: 3px 8px; }
 #file-menu:has(#recent-documents:not([hidden])) {
   grid-template-columns: minmax(0, 1fr);
-  width: min(440px, calc(100vw - 24px));
+  min-width: min(440px, calc(100vw - 24px));
   max-height: calc(100dvh - 44px);
   overflow-y: auto;
 }
 #recent-documents hr { border: 0; border-top: 1px solid var(--divider); margin: 4px; }
 #recent-heading { padding: 3px 8px; }
-#recent-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+#recent-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; contain: inline-size; }
 #recent-items button { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; }
 .tabs-bar { min-height: 37px; border-block: 1px solid var(--divider); padding: 0 8px; }
 #tabs { display: flex; align-items: stretch; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
