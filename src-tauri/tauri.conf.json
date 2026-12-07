@@ -12,7 +12,7 @@
   "app": {
     "windows": [{
       "label": "main",
-      "title": "pilcrow",
+      "title": "Pilcrow",
       "create": false,
       "browserAcceleratorKeys": false,
       "width": 1000,
