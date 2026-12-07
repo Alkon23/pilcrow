@@ -1,5 +1,9 @@
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
-use std::{collections::HashSet, path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use tauri::{AppHandle, Emitter, Manager};
 
 struct WatcherState {
@@ -9,6 +13,36 @@ struct WatcherState {
 
 #[derive(Default)]
 pub struct FileWatch(Mutex<Option<WatcherState>>);
+
+impl FileWatch {
+    pub fn release_under(&self, folder: &Path) -> notify::Result<()> {
+        let mut state = self.0.lock().unwrap();
+        let Some(state) = state.as_mut() else {
+            return Ok(());
+        };
+        let directories: Vec<_> = state
+            .directories
+            .iter()
+            .filter(|directory| {
+                directory.starts_with(folder)
+                    || directory
+                        .canonicalize()
+                        .is_ok_and(|directory| directory.starts_with(folder))
+            })
+            .cloned()
+            .collect();
+        for directory in &directories {
+            state.watcher.unwatch(directory)?;
+            state.directories.remove(directory);
+        }
+        #[cfg(windows)]
+        if !directories.is_empty() {
+            // Windows queues unwatch. Wait for the watcher thread to process it before moving the folder.
+            state.watcher.configure(notify::Config::default())?;
+        }
+        Ok(())
+    }
+}
 
 #[tauri::command]
 pub async fn watch_files(app: AppHandle, paths: Vec<PathBuf>) -> Result<(), String> {

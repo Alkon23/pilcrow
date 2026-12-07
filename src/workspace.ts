@@ -11,7 +11,7 @@ type TextFormat = {
   encoding: "utf8" | "utf8Bom" | "utf16Le" | "utf16Be";
   lineEnding: "lf" | "crlf" | "cr";
 };
-type Recovery = { path: string; text: string; format: TextFormat; fingerprint: string | null };
+type Recovery = { path: string; renamedPath?: string; text: string; format: TextFormat; fingerprint: string | null };
 type OpenedText = Recovery & { fingerprint: string };
 type WriteResult = { status: "saved"; fingerprint: string } | { status: "changed" };
 export type LaunchPath = { kind: "file" | "folder"; path: string };
@@ -263,6 +263,41 @@ export class Workspace {
     if (folders.length !== this.folders.length) await this.saveFolders(folders);
   }
 
+  async renameFolderItem(root: string, path: string, folder: boolean, name: string): Promise<string> {
+    if (!this.canWriteSession) throw new Error("The existing session could not be read. Resolve that before renaming items.");
+    const from = pathKey(path);
+    const separator = from.startsWith("/") ? "/" : "\\";
+    const covers = (candidate: string) => {
+      const key = pathKey(candidate);
+      return key === from || (folder && key.startsWith(`${from}${separator}`));
+    };
+    const affected = this.tabs.filter((tab) => tab.entry.backing.kind === "file" && covers(tab.entry.backing.path));
+    for (const tab of affected) await this.backup(tab);
+    const renamed = await invoke<{ path: string; parent: string }>("rename_folder_item", {
+      root, path, folder, name,
+      recoveryTabs: affected.flatMap(({ entry }) => entry.backing.kind === "file"
+        ? [{ id: entry.id, path: entry.backing.path }]
+        : []),
+    });
+    const remap = (candidate: string) => covers(candidate)
+      ? renamed.path + displayPath(candidate).slice(displayPath(path).length)
+      : candidate;
+    for (const tab of affected) {
+      if (tab.entry.backing.kind !== "file") continue;
+      const path = remap(tab.entry.backing.path);
+      tab.entry = { ...tab.entry, label: pathName(path), backing: { kind: "file", path } };
+    }
+    if (folder && this.folders.some(covers)) this.folders = this.folders.map(remap);
+    try {
+      if (affected.length || folder) await this.persist();
+    } catch (error) {
+      this.hooks.notify(`Renamed on disk, but could not save the session: ${error}`, true);
+    }
+    if (this.recentDocuments.some(covers)) await this.saveRecent(readRecent(this.recentDocuments.map(remap)));
+    this.hooks.changed();
+    return renamed.parent;
+  }
+
   async trashFolderItem(root: string, path: string, folder: boolean): Promise<string> {
     if (!this.canWriteSession) throw new Error("The existing session could not be read. Resolve that before deleting items.");
     const files = this.tabs.flatMap((tab) => tab.entry.backing.kind === "file"
@@ -337,7 +372,10 @@ export class Workspace {
   }
 
   private async rememberDocument(path: string): Promise<void> {
-    const paths = readRecent([path, ...this.recentDocuments]);
+    await this.saveRecent(readRecent([path, ...this.recentDocuments]));
+  }
+
+  private async saveRecent(paths: string[]): Promise<void> {
     this.recentDocuments = paths;
     if (!this.canWriteRecent) return;
     try {
@@ -370,7 +408,8 @@ export class Workspace {
         return;
       }
       const copy = await recovery(id, "read");
-      if (copy && copy.path === backing.path) {
+      if (copy && (copy.path === backing.path
+        || (copy.renamedPath && pathKey(copy.renamedPath) === pathKey(backing.path)))) {
         let current: OpenedText | undefined;
         try {
           current = await invoke<OpenedText>("open_text", { path: backing.path });

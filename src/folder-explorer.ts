@@ -7,6 +7,8 @@ type Actions = {
   openFile(path: string): void;
   removeFolder(path: string): void;
   createItem(root: string, parent: string, folder: boolean): void;
+  renameItem(root: string, entry: FolderEntry): void;
+  showInExplorer(entry: FolderEntry): void;
   deleteItem(root: string, entry: FolderEntry): void;
 };
 
@@ -136,6 +138,10 @@ export function attachFolderExplorer(
           ["New Folder…", () => actions.createItem(root, entry.path, true)],
         );
       }
+      items.push(
+        [entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry)],
+        ["Rename…", () => actions.renameItem(root, entry)],
+      );
       if (entry.path === root) items.push(["Close Folder", () => actions.removeFolder(root)]);
       items.push(["Delete…", () => actions.deleteItem(root, entry)]);
       menu.replaceChildren(...items.map(([label, run]) => {

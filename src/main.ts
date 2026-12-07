@@ -116,6 +116,19 @@ const folderExplorer = attachFolderExplorer(
       await folderExplorer.refresh(created.parent, parent);
       if (!folder) await workspace.openFiles([created.path]);
     }),
+    renameItem: (root, entry) => void workspace.run(async () => {
+      const name = await chooseFolderItemName(entry.folder, entry.name);
+      if (name === null || name === entry.name) return;
+      setBusy(true);
+      try {
+        const parent = await workspace.renameFolderItem(root, entry.path, entry.folder, name);
+        await folderExplorer.refresh(parent);
+      } finally {
+        if (entry.folder) scheduleFileRefresh(null);
+        setBusy(false);
+      }
+    }),
+    showInExplorer: (entry) => void workspace.run(() => invoke("show_in_file_explorer", { path: entry.path })),
     deleteItem: (root, entry) => void workspace.run(async () => {
       const choice = await ask(`Delete ${entry.name}?`,
         `${displayPath(entry.path)} will be moved to the Recycle Bin${entry.folder ? " along with its contents" : ""}.`,
@@ -299,13 +312,19 @@ function ask(title: string, detail: string, choices: Choice[]): Promise<string> 
   });
 }
 
-function chooseFolderItemName(folder: boolean): Promise<string | null> {
+function chooseFolderItemName(folder: boolean, existingName?: string): Promise<string | null> {
   const dialog = byId<HTMLDialogElement>("folder-name-dialog");
   const field = byId<HTMLInputElement>("folder-item-name");
-  byId("folder-name-title").textContent = folder ? "New Folder" : "New File";
-  field.value = "";
+  const action = existingName === undefined ? "New" : "Rename";
+  byId("folder-name-title").textContent = `${action} ${folder ? "Folder" : "File"}`;
+  byId("folder-name-submit").textContent = existingName === undefined ? "Create" : "Rename";
+  field.value = existingName ?? "";
   dialog.returnValue = "cancel";
   dialog.showModal();
+  if (existingName !== undefined) {
+    const extension = folder ? -1 : existingName.lastIndexOf(".");
+    field.setSelectionRange(0, extension > 0 ? extension : existingName.length);
+  }
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "create" ? field.value : null), { once: true });
   });

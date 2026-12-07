@@ -119,6 +119,8 @@ fn main() {
             files::resolve_folder,
             files::list_folder,
             files::create_folder_item,
+            files::rename_folder_item,
+            files::show_in_file_explorer,
             files::trash_folder_item,
             files::open_text,
             files::refresh_text,

@@ -7,7 +7,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::State;
+use tauri::{Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -518,6 +519,36 @@ pub struct CreatedFolderItem {
     parent: PathBuf,
 }
 
+fn check_folder_item_name(name: &str) -> Result<(), String> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    });
+    if name.trim().is_empty()
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || r#"<>:"/\|?*"#.contains(ch))
+        || device
+    {
+        return Err("Enter a valid file or folder name without a path.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn create_folder_item(
     user_data: State<'_, UserData>,
@@ -528,32 +559,7 @@ pub async fn create_folder_item(
 ) -> Result<CreatedFolderItem, String> {
     let user_data = user_data.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let stem = name
-            .split('.')
-            .next()
-            .unwrap_or("")
-            .trim_end()
-            .to_ascii_uppercase();
-        let device = matches!(
-            stem.as_str(),
-            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-        ) || ["COM", "LPT"].iter().any(|prefix| {
-            stem.strip_prefix(prefix).is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            })
-        });
-        if name.trim().is_empty()
-            || name.ends_with(['.', ' '])
-            || name
-                .chars()
-                .any(|ch| ch.is_control() || r#"<>:"/\|?*"#.contains(ch))
-            || device
-        {
-            return Err("Enter a valid file or folder name without a path.".into());
-        }
+        check_folder_item_name(&name)?;
         let root =
             folder_path(&root).map_err(|error| message("Could not open folder", &root, error))?;
         let parent = folder_path(&parent)
@@ -574,6 +580,174 @@ pub async fn create_folder_item(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[derive(Deserialize)]
+pub struct RenameRecovery {
+    id: String,
+    path: PathBuf,
+}
+
+fn stage_rename_recovery(
+    user_data: &Path,
+    tabs: &[RenameRecovery],
+    from: &Path,
+    to: &Path,
+) -> Result<(), String> {
+    let display_from = shell_path(from);
+    for tab in tabs {
+        let record = record_path(user_data, "recovery", &tab.id, "json")?;
+        let bytes = match fs::read(&record) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(message("Could not read recovery copy", &record, error)),
+        };
+        let mut copy: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| message("Could not read recovery copy", &record, error))?;
+        let normalized = tab.path.canonicalize().unwrap_or_else(|_| tab.path.clone());
+        let matches_tab = ["path", "renamedPath"]
+            .into_iter()
+            .filter_map(|key| copy.get(key).and_then(Value::as_str).map(Path::new))
+            .any(|path| {
+                path == tab.path || path.canonicalize().is_ok_and(|path| path == normalized)
+            });
+        if !matches_tab {
+            continue;
+        }
+        let suffix = tab
+            .path
+            .strip_prefix(from)
+            .or_else(|_| tab.path.strip_prefix(&display_from))
+            .or_else(|_| normalized.strip_prefix(from))
+            .map_err(|error| message("Could not relocate recovery copy for", &tab.path, error))?;
+        // Either session path can still recover the edits if the rename is interrupted.
+        let renamed = if suffix.as_os_str().is_empty() {
+            to.to_owned()
+        } else {
+            to.join(suffix)
+        };
+        copy["path"] = json!(tab.path);
+        copy["renamedPath"] = json!(renamed);
+        write_json(&record, &copy)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn rename_folder_item(
+    app: tauri::AppHandle,
+    user_data: State<'_, UserData>,
+    root: PathBuf,
+    path: PathBuf,
+    folder: bool,
+    name: String,
+    recovery_tabs: Vec<RenameRecovery>,
+) -> Result<CreatedFolderItem, String> {
+    let user_data = user_data.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        check_folder_item_name(&name)?;
+        let root =
+            folder_path(&root).map_err(|error| message("Could not open folder", &root, error))?;
+        let parent = path
+            .parent()
+            .ok_or("A filesystem root cannot be renamed.")?;
+        let parent =
+            folder_path(parent).map_err(|error| message("Could not open folder", parent, error))?;
+        let from = parent.join(
+            path.file_name()
+                .ok_or("A filesystem root cannot be renamed.")?,
+        );
+        let metadata = from
+            .symlink_metadata()
+            .map_err(|error| message("Could not inspect", &from, error))?;
+        let resolved = from
+            .canonicalize()
+            .map_err(|error| message("Could not inspect", &from, error))?;
+        check_folder_destination(&resolved, &root, &user_data)?;
+        if path != from
+            || resolved != from
+            || metadata.file_type().is_symlink()
+            || metadata.is_dir() != folder
+        {
+            return Err(
+                "The item is a link or has changed on disk. Reopen the folder before trying again."
+                    .into(),
+            );
+        }
+        let to = parent.join(name);
+        check_folder_destination(&to, if from == root { &parent } else { &root }, &user_data)?;
+        if from != to {
+            stage_rename_recovery(&user_data, &recovery_tabs, &from, &to)?;
+            if folder {
+                app.state::<crate::file_watch::FileWatch>()
+                    .release_under(&from)
+                    .map_err(|error| message("Could not release file watches in", &from, error))?;
+            }
+            rename_without_replacing(&from, &to)
+                .map_err(|error| message("Could not rename", &from, error))?;
+        }
+        Ok(CreatedFolderItem { path: to, parent })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(windows)]
+fn rename_without_replacing(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+
+    let from: Vec<_> = from.as_os_str().encode_wide().chain([0]).collect();
+    let to: Vec<_> = to.as_os_str().encode_wide().chain([0]).collect();
+    // Neither destination replacement nor cross-volume copies are allowed.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(|error| error.to_string())
+}
+
+#[cfg(not(windows))]
+fn rename_without_replacing(_from: &Path, _to: &Path) -> Result<(), String> {
+    Err("Renaming items is available on Windows.".into())
+}
+
+#[tauri::command]
+pub async fn show_in_file_explorer(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let metadata = path
+            .metadata()
+            .map_err(|error| message("Could not inspect", &path, error))?;
+        let opener = app.opener();
+        let result = if metadata.is_dir() {
+            let shell_path = shell_path(&path);
+            let path = shell_path
+                .to_str()
+                .ok_or("The folder path is not valid Unicode.")?;
+            opener.open_path(path, None::<&str>)
+        } else {
+            opener.reveal_item_in_dir(&path)
+        };
+        result.map_err(|error| message("Could not open File Explorer for", &path, error))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn shell_path(path: &Path) -> PathBuf {
+    if let Some(path) = path.to_str() {
+        if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if let Some(local) = path.strip_prefix(r"\\?\") {
+            return PathBuf::from(local);
+        }
+    }
+    path.to_owned()
 }
 
 #[derive(Deserialize)]
