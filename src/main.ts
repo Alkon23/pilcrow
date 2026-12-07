@@ -14,7 +14,7 @@ import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
 import { attachMinimap } from "./minimap";
 import { attachFolderExplorer } from "./folder-explorer";
-import { Workspace, displayPath, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./workspace";
+import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
 import "@fontsource/dm-mono/latin-400.css";
@@ -27,6 +27,7 @@ const tabs = byId("tabs");
 const placeholder = byId("placeholder");
 const statusMessage = byId("status-message");
 const position = byId("position");
+const editorFontSizeStatus = byId("editor-font-size-status");
 const languageButton = byId<HTMLButtonElement>("language");
 const languageDialog = byId<HTMLDialogElement>("language-dialog");
 const languageForm = byId<HTMLFormElement>("language-form");
@@ -44,6 +45,9 @@ const findButton = byId<HTMLButtonElement>("find");
 const retryButton = byId<HTMLButtonElement>("retry");
 const settings = byId<HTMLDialogElement>("settings-dialog");
 const settingsForm = byId<HTMLFormElement>("settings-form");
+const editorFontFamilySelect = byId<HTMLSelectElement>("editor-font-family");
+const editorFontCustomInput = byId<HTMLInputElement>("editor-font-custom");
+const editorFontSizeInput = byId<HTMLInputElement>("editor-font-size");
 const question = byId<HTMLDialogElement>("question-dialog");
 const appWindow = getCurrentWindow();
 const themeEditor = attachThemeEditor();
@@ -379,6 +383,25 @@ function updatePosition() {
   position.textContent = `Ln ${line.number}, Col ${cursor - line.from + 1}`;
 }
 
+function updateEditorFont() {
+  const { editorFontFamily } = workspace.config;
+  const family = editorFontFamily ? `"${CSS.escape(editorFontFamily)}", var(--code-font)` : "var(--code-font)";
+  const size = `${workspace.editorFontSize}px`;
+  editorFontSizeStatus.textContent = `${workspace.editorFontSize} px`;
+  if (editorHost.style.getPropertyValue("--editor-font-size") === size
+    && editorHost.style.getPropertyValue("--editor-font-family") === family) return;
+  editorHost.style.setProperty("--editor-font-size", size);
+  editorHost.style.setProperty("--editor-font-family", family);
+  view.requestMeasure();
+}
+
+view.scrollDOM.addEventListener("wheel", (event) => {
+  if (!event.ctrlKey || event.altKey || event.metaKey || !event.deltaY || !renderedTab) return;
+  event.preventDefault();
+  workspace.zoomEditor(event.deltaY < 0 ? 1 : -1);
+  updateEditorFont();
+}, { passive: false });
+
 function updateLanguage(tab: Tab) {
   const id = languageOf(tab);
   const { name, load } = getLanguage(id);
@@ -414,6 +437,7 @@ function updateIndentation() {
 }
 
 function render() {
+  updateEditorFont();
   renderTabs();
   const active = workspace.active;
   const backing = active?.entry.backing;
@@ -804,16 +828,48 @@ window.addEventListener("keydown", (event) => {
   event.stopPropagation();
 }, { capture: true });
 
+editorFontSizeInput.min = String(editorFontSizeLimits.min);
+editorFontSizeInput.max = String(editorFontSizeLimits.max);
+
+function setEditorFontOptions(families: string[], selected: string) {
+  const options = [new Option("DM Mono (default)", "")];
+  if (selected && !families.includes(selected)) options.push(new Option(selected));
+  options.push(...families.map((family) => new Option(family)));
+  editorFontFamilySelect.replaceChildren(...options);
+  editorFontFamilySelect.value = selected;
+}
+
+async function loadEditorFontFamilies() {
+  try {
+    const families = await invoke<string[]>("list_system_fonts");
+    const sorted = families.filter((family) => family.toLowerCase() !== "dm mono");
+    sorted.sort((a, b) => a.localeCompare(b));
+    setEditorFontOptions(sorted, editorFontFamilySelect.value);
+  } catch {
+    editorFontCustomInput.value = editorFontFamilySelect.value;
+    editorFontFamilySelect.hidden = true;
+    editorFontCustomInput.hidden = false;
+    byId("editor-font-hint").hidden = false;
+  }
+}
+
 byId("settings").onclick = () => {
   byId<HTMLInputElement>("auto-update").checked = workspace.config.autoUpdate;
   byId<HTMLInputElement>("auto-save").checked = workspace.config.autoSave;
   byId<HTMLInputElement>("line-wrapping").checked = workspace.config.lineWrapping;
   byId<HTMLInputElement>("show-minimap").checked = workspace.config.showMinimap;
+  setEditorFontOptions([], workspace.config.editorFontFamily);
+  editorFontFamilySelect.hidden = false;
+  editorFontCustomInput.hidden = true;
+  byId("editor-font-hint").hidden = true;
+  editorFontSizeInput.value = String(workspace.editorFontSize);
   byId<HTMLInputElement>("draft-folder").value = workspace.config.draftFolder;
   byId("settings-error").textContent = "";
   settings.showModal();
+  void loadEditorFontFamilies();
 };
-byId("cancel-settings").onclick = () => settings.close();
+settings.addEventListener("cancel", (event) => { if (settingsForm.inert) event.preventDefault(); });
+byId("cancel-settings").onclick = () => { if (!settingsForm.inert) settings.close(); };
 byId("edit-theme").onclick = () => themeEditor.open();
 byId("edit-shortcuts").onclick = () => shortcuts.open();
 settingsForm.onsubmit = (event) => {
@@ -829,6 +885,8 @@ settingsForm.onsubmit = (event) => {
         autoSave: byId<HTMLInputElement>("auto-save").checked,
         lineWrapping: byId<HTMLInputElement>("line-wrapping").checked,
         showMinimap: byId<HTMLInputElement>("show-minimap").checked,
+        editorFontFamily: editorFontFamilySelect.hidden ? editorFontCustomInput.value.trim() : editorFontFamilySelect.value,
+        editorFontSize: editorFontSizeInput.valueAsNumber,
         draftFolder: byId<HTMLInputElement>("draft-folder").value.trim(),
       });
       render();

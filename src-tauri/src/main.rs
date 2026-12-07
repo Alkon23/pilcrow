@@ -2,6 +2,7 @@
 
 mod file_watch;
 mod files;
+mod fonts;
 mod window_geometry;
 
 use serde::Serialize;
@@ -111,6 +112,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             files::load_workspace,
             files::save_workspace,
+            fonts::list_system_fonts,
             files::validate_draft_folder,
             files::draft,
             files::recovery,

@@ -87,6 +87,7 @@
     <footer class="status">
       <div id="status-message" role="status" title=""></div>
       <span id="position"></span>
+      <span id="editor-font-size-status" title="Editor font size"></span>
       <button id="language" type="button" aria-haspopup="dialog" aria-controls="language-dialog" disabled>Language</button>
       <label class="sr-only" for="indentation">Indentation for this language</label>
       <select id="indentation" title="Indentation for this language" disabled>
@@ -130,6 +131,19 @@
           <span><strong>Show minimap</strong><small>Click or drag the document overview to scroll.</small></span>
           <input id="show-minimap" type="checkbox">
         </label>
+        <div class="editor-font-settings">
+          <div class="field">
+            <strong id="editor-font-label">Editor font family</strong>
+            <select id="editor-font-family" aria-labelledby="editor-font-label"></select>
+            <input id="editor-font-custom" aria-labelledby="editor-font-label"
+              placeholder="DM Mono" autocomplete="off" spellcheck="false" hidden>
+            <small id="editor-font-hint" hidden>Could not load system fonts. You can still type a font name.</small>
+          </div>
+          <label class="field" for="editor-font-size">
+            <strong>Size (px)</strong>
+            <input id="editor-font-size" type="number" step="1" required>
+          </label>
+        </div>
         <label class="field" for="draft-folder">
           <strong>Draft folder</strong>
           <input id="draft-folder" required aria-describedby="draft-hint" autocomplete="off">

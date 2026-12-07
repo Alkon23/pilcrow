@@ -17,6 +17,7 @@ type WriteResult = { status: "saved"; fingerprint: string } | { status: "changed
 export type LaunchPath = { kind: "file" | "folder"; path: string };
 type Session = { version: 1; tabs: Entry[]; activeId: string | null; folders: readonly string[] };
 export type Indentation = "tab" | "2" | "4";
+export const editorFontSizeLimits = { min: 8, max: 48 };
 export type Config = {
   version: 1;
   autoUpdate: boolean;
@@ -24,6 +25,8 @@ export type Config = {
   draftFolder: string;
   lineWrapping: boolean;
   showMinimap: boolean;
+  editorFontFamily: string;
+  editorFontSize: number;
   indentationByLanguage: Record<string, unknown>;
   [key: string]: unknown;
 };
@@ -53,7 +56,7 @@ type Hooks = {
 const defaultFormat: TextFormat = { encoding: "utf8", lineEnding: "lf" };
 const defaultConfig: Config = {
   version: 1, autoUpdate: true, autoSave: false, draftFolder: "drafts", indentationByLanguage: {}, lineWrapping: false,
-  showMinimap: false,
+  showMinimap: false, editorFontFamily: "", editorFontSize: 14,
 };
 const validId = /^[a-f\d-]{36}$/i;
 const pathName = (path: string) => path.split(/[\\/]/).at(-1) || path;
@@ -89,6 +92,10 @@ function readConfig(value: unknown): Config {
     autoUpdate: config.autoUpdate !== false,
     lineWrapping: config.lineWrapping === true,
     showMinimap: config.showMinimap === true,
+    editorFontFamily: typeof config.editorFontFamily === "string" ? config.editorFontFamily.trim() : "",
+    editorFontSize: typeof config.editorFontSize === "number" && Number.isInteger(config.editorFontSize)
+      && config.editorFontSize >= editorFontSizeLimits.min && config.editorFontSize <= editorFontSizeLimits.max
+      ? config.editorFontSize : defaultConfig.editorFontSize,
     draftFolder: typeof config.draftFolder === "string" && config.draftFolder ? config.draftFolder : defaultConfig.draftFolder,
     indentationByLanguage: record(config.indentationByLanguage),
   };
@@ -156,6 +163,8 @@ export class Workspace {
   active: Tab | null = null;
   config: Config = { ...defaultConfig };
   private queue = Promise.resolve();
+  private pendingEditorFontSize: number | undefined;
+  private editorFontSizeTimer: number | undefined;
   private canWriteSession = true;
   private canWriteRecent = true;
 
@@ -506,11 +515,38 @@ export class Workspace {
   async flush(): Promise<void> {
     for (const tab of this.tabs) await this.backup(tab);
     if (this.canWriteSession) await this.persist();
+    await this.persistEditorFontSize();
+  }
+
+  get editorFontSize(): number {
+    return this.pendingEditorFontSize ?? this.config.editorFontSize;
+  }
+
+  zoomEditor(step: number): void {
+    const size = Math.min(editorFontSizeLimits.max, Math.max(editorFontSizeLimits.min, this.editorFontSize + step));
+    if (size === this.editorFontSize) return;
+    this.pendingEditorFontSize = size;
+    window.clearTimeout(this.editorFontSizeTimer);
+    this.editorFontSizeTimer = window.setTimeout(() => {
+      void this.run(() => this.persistEditorFontSize());
+    }, 250);
+  }
+
+  private async persistEditorFontSize(): Promise<void> {
+    window.clearTimeout(this.editorFontSizeTimer);
+    const size = this.pendingEditorFontSize;
+    if (size === undefined) return;
+    if (size !== this.config.editorFontSize) {
+      await this.writeConfig({ ...this.config, editorFontSize: size });
+    }
+    if (this.pendingEditorFontSize === size) this.pendingEditorFontSize = undefined;
   }
 
   async saveConfig(config: Config): Promise<void> {
     await invoke("validate_draft_folder", { folder: config.draftFolder });
     await this.writeConfig(config);
+    this.pendingEditorFontSize = undefined;
+    window.clearTimeout(this.editorFontSizeTimer);
     for (const tab of this.tabs) this.scheduleAutoSave(tab);
   }
 

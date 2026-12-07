@@ -240,7 +240,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #editor { flex: 1; min-width: 0; }
 #editor, .cm-editor { height: 100%; }
 #editor .cm-editor.cm-focused { outline: none; }
-#editor .cm-scroller { font: 14px/1.55 var(--code-font); }
+#editor .cm-scroller { font: var(--editor-font-size, 14px)/1.55 var(--editor-font-family, var(--code-font)); }
 #editor .cm-content { padding: 12px 0; caret-color: var(--text); }
 #editor .cm-line { padding-inline: 12px; }
 #editor .cm-gutters { background: var(--surface); border-color: var(--divider); color: var(--muted); }
@@ -312,7 +312,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .status { border-top: 1px solid var(--divider); }
 #status-message { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #status-message.is-error, .form-error { color: var(--error); }
-#position { white-space: nowrap; font-family: var(--code-font); }
+#position, #editor-font-size-status { white-space: nowrap; font-family: var(--code-font); }
 .status :is(select, #language) { min-width: 0; min-height: 26px; padding-block: 0; border-color: transparent; background: transparent; font-size: inherit; }
 #language { max-width: 50%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #language-dialog { width: min(100% - 32px, 440px); }
@@ -340,6 +340,7 @@ dialog small, .muted { display: block; color: var(--muted); }
 .dialog-heading h1 { margin: 0; }
 .dialog-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 12px; }
 .settings-tools { justify-content: flex-start; }
+.editor-font-settings { display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 12px; }
 .settings-submit { margin-top: 20px; }
 .spacer { flex: 1; }
 .form-error:empty { display: none; }
