@@ -439,6 +439,296 @@ fn encode(text: &str, format: TextFormat) -> Vec<u8> {
     }
 }
 
+#[derive(Serialize)]
+pub struct FolderEntry {
+    name: String,
+    path: PathBuf,
+    folder: bool,
+}
+
+#[derive(Serialize)]
+pub struct FolderListing {
+    path: PathBuf,
+    entries: Vec<FolderEntry>,
+}
+
+fn folder_path(path: &Path) -> io::Result<PathBuf> {
+    let resolved = path.canonicalize()?;
+    if !resolved.metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "expected a folder",
+        ));
+    }
+    Ok(resolved)
+}
+
+#[tauri::command]
+pub async fn resolve_folder(path: PathBuf) -> Result<PathBuf, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        folder_path(&path).map_err(|error| message("Could not open folder", &path, error))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn read_folder(path: &Path) -> io::Result<FolderListing> {
+    let resolved = folder_path(path)?;
+    let mut entries = Vec::new();
+    for entry in path.read_dir()? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let entry_path = entry.path();
+        entries.push(FolderEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            folder: kind.is_dir() || (kind.is_symlink() && entry_path.is_dir()),
+            path: entry_path,
+        });
+    }
+    Ok(FolderListing {
+        path: resolved,
+        entries,
+    })
+}
+
+#[tauri::command]
+pub async fn list_folder(path: PathBuf) -> Result<FolderListing, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_folder(&path).map_err(|error| message("Could not list folder", &path, error))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn check_folder_destination(path: &Path, root: &Path, user_data: &Path) -> Result<(), String> {
+    let managed = user_data
+        .canonicalize()
+        .map_err(|error| message("Could not check", user_data, error))?;
+    if !path.starts_with(root) || path.starts_with(&managed) || managed.starts_with(path) {
+        return Err(
+            "This location is outside the open folder or contains Pilcrow's app data.".into(),
+        );
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct CreatedFolderItem {
+    path: PathBuf,
+    parent: PathBuf,
+}
+
+#[tauri::command]
+pub async fn create_folder_item(
+    user_data: State<'_, UserData>,
+    root: PathBuf,
+    parent: PathBuf,
+    name: String,
+    folder: bool,
+) -> Result<CreatedFolderItem, String> {
+    let user_data = user_data.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let stem = name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        let device = matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        });
+        if name.trim().is_empty()
+            || name.ends_with(['.', ' '])
+            || name
+                .chars()
+                .any(|ch| ch.is_control() || r#"<>:"/\|?*"#.contains(ch))
+            || device
+        {
+            return Err("Enter a valid file or folder name without a path.".into());
+        }
+        let root =
+            folder_path(&root).map_err(|error| message("Could not open folder", &root, error))?;
+        let parent = folder_path(&parent)
+            .map_err(|error| message("Could not open folder", &parent, error))?;
+        let path = parent.join(name);
+        check_folder_destination(&path, &root, &user_data)?;
+        if folder {
+            fs::create_dir(&path)
+        } else {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map(drop)
+        }
+        .map_err(|error| message("Could not create", &path, error))?;
+        Ok(CreatedFolderItem { path, parent })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Deserialize)]
+pub struct OpenFolderFile {
+    id: String,
+    path: PathBuf,
+    dirty: bool,
+}
+
+#[derive(Serialize)]
+pub struct TrashedFolderItem {
+    path: PathBuf,
+    parent: PathBuf,
+    affected: Vec<PathBuf>,
+}
+
+#[tauri::command]
+pub async fn trash_folder_item(
+    user_data: State<'_, UserData>,
+    root: PathBuf,
+    path: PathBuf,
+    folder: bool,
+    files: Vec<OpenFolderFile>,
+) -> Result<TrashedFolderItem, String> {
+    let user_data = user_data.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root =
+            folder_path(&root).map_err(|error| message("Could not open folder", &root, error))?;
+        let parent = path
+            .parent()
+            .ok_or("A filesystem root cannot be deleted.")?;
+        let parent =
+            folder_path(parent).map_err(|error| message("Could not open folder", parent, error))?;
+        let name = path
+            .file_name()
+            .ok_or("A filesystem root cannot be deleted.")?;
+        let target = parent.join(name);
+        let metadata = target
+            .symlink_metadata()
+            .map_err(|error| message("Could not inspect", &target, error))?;
+        let resolved = target
+            .canonicalize()
+            .map_err(|error| message("Could not inspect", &target, error))?;
+        check_folder_destination(&resolved, &root, &user_data)?;
+        if resolved != target || metadata.file_type().is_symlink() || metadata.is_dir() != folder {
+            return Err(
+                "The item is a link or has changed on disk. Reopen the folder before trying again."
+                    .into(),
+            );
+        }
+        let covers =
+            |candidate: &Path| candidate == target || (folder && candidate.starts_with(&target));
+        let mut affected = Vec::new();
+        for file in files {
+            if covers(&file.path) || file.path.canonicalize().is_ok_and(|path| covers(&path)) {
+                let pending = record_path(&user_data, "recovery", &file.id, "json")?;
+                let has_recovery = match pending.symlink_metadata() {
+                    Ok(_) => true,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                    Err(error) => {
+                        return Err(message(
+                            "Could not check the recovery copy for",
+                            &file.path,
+                            error,
+                        ))
+                    }
+                };
+                if file.dirty || has_recovery {
+                    return Err(message(
+                        "Open the tab and save unsaved edits elsewhere before deleting",
+                        &file.path,
+                        "unsaved edits",
+                    ));
+                }
+                affected.push(file.path);
+            }
+        }
+        recycle(&target)
+            .map_err(|error| message("Could not move to the Recycle Bin", &target, error))?;
+        match target.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(message("Could not verify deletion of", &target, error)),
+            Ok(_) => {
+                return Err(message(
+                    "Could not verify deletion of",
+                    &target,
+                    "the item still exists",
+                ))
+            }
+        }
+        Ok(TrashedFolderItem {
+            path: target,
+            parent,
+            affected,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(windows)]
+fn recycle(path: &Path) -> Result<(), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::{
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
+        },
+        UI::Shell::{
+            FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+            FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_NO_CONNECTED_ELEMENTS, FOF_NO_UI,
+        },
+    };
+
+    let path = path
+        .to_str()
+        .ok_or("The Recycle Bin needs a valid Windows path.")?;
+    let path = path
+        .strip_prefix(r"\\?\")
+        .filter(|path| path.as_bytes().get(1) == Some(&b':'))
+        .ok_or("The Recycle Bin is available only for supported local drives.")?;
+    // Shell parsing normalizes dots and spaces that verbatim Windows paths preserve.
+    if path.split('\\').any(|part| part.ends_with(['.', ' '])) {
+        return Err("The Recycle Bin cannot safely open this path.".into());
+    }
+    let path = HSTRING::from(path);
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            .ok()
+            .map_err(|error| error.to_string())?;
+        let result = (|| -> windows::core::Result<bool> {
+            let operation: IFileOperation =
+                CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None)?;
+            operation.SetOperationFlags(
+                FOF_NO_UI | FOF_NO_CONNECTED_ELEMENTS | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE,
+            )?;
+            operation.DeleteItem(&item, None)?;
+            operation.PerformOperations()?;
+            Ok(operation.GetAnyOperationsAborted()?.as_bool())
+        })();
+        CoUninitialize();
+        match result {
+            Ok(false) => Ok(()),
+            Ok(true) => Err("Windows did not recycle the item.".into()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn recycle(_path: &Path) -> Result<(), String> {
+    Err("Moving items to the Recycle Bin is available on Windows.".into())
+}
+
 #[tauri::command]
 pub async fn open_text(path: PathBuf) -> Result<OpenedText, String> {
     tauri::async_runtime::spawn_blocking(move || {

@@ -14,7 +14,8 @@ type TextFormat = {
 type Recovery = { path: string; text: string; format: TextFormat; fingerprint: string | null };
 type OpenedText = Recovery & { fingerprint: string };
 type WriteResult = { status: "saved"; fingerprint: string } | { status: "changed" };
-type Session = { version: 1; tabs: Entry[]; activeId: string | null };
+export type LaunchPath = { kind: "file" | "folder"; path: string };
+type Session = { version: 1; tabs: Entry[]; activeId: string | null; folders: readonly string[] };
 export type Indentation = "tab" | "2" | "4";
 export type Config = {
   version: 1;
@@ -56,7 +57,11 @@ const defaultConfig: Config = {
 };
 const validId = /^[a-f\d-]{36}$/i;
 const pathName = (path: string) => path.split(/[\\/]/).at(-1) || path;
-const pathKey = (path: string) => path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
+export const displayPath = (path: string) => path.replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\([a-z]:\\)/i, "$1");
+export function pathKey(path: string) {
+  if (path.startsWith("/") && !path.startsWith("//")) return path;
+  return displayPath(path).replace(/^\\\\\?\\/, "").replaceAll("/", "\\").toLowerCase();
+}
 const recentLimit = 10;
 
 function readRecent(paths: unknown): string[] {
@@ -104,7 +109,12 @@ function readSession(value: unknown): Session {
     ids.add(id);
     tabs.push({ id, label, backing, language: isLanguage(language) ? language : undefined });
   }
-  return { version: 1, tabs, activeId: typeof data.activeId === "string" ? data.activeId : null };
+  const folders = new Map<string, string>();
+  for (const path of Array.isArray(data.folders) ? data.folders : []) {
+    if (typeof path !== "string" || !path.trim() || folders.has(pathKey(path))) continue;
+    folders.set(pathKey(path), path);
+  }
+  return { version: 1, tabs, folders: [...folders.values()], activeId: typeof data.activeId === "string" ? data.activeId : null };
 }
 
 function makeTab(entry: Entry): Tab {
@@ -140,6 +150,7 @@ export function isIndentation(value: unknown): value is Indentation {
 }
 
 export class Workspace {
+  folders: readonly string[] = [];
   tabs: Tab[] = [];
   recentDocuments: readonly string[] = [];
   active: Tab | null = null;
@@ -156,7 +167,7 @@ export class Workspace {
     return this.queue;
   }
 
-  async initialize(applyTheme: (theme: unknown) => void, applyShortcuts: (shortcuts: unknown) => void, launchPaths: Promise<string[]>): Promise<void> {
+  async initialize(applyTheme: (theme: unknown) => void, applyShortcuts: (shortcuts: unknown) => void, launchPaths: Promise<LaunchPath[]>): Promise<void> {
     const data = await invoke<{ config: unknown; session: unknown; theme: unknown; shortcuts: unknown; recent: unknown; notices: string[] }>("load_workspace");
     this.config = readConfig(data.config);
     const recent = record(data.recent);
@@ -167,10 +178,11 @@ export class Workspace {
     this.canWriteSession = data.session !== null && record(data.session).version === 1;
     const session = this.canWriteSession ? readSession(data.session) : readSession(null);
     this.tabs = session.tabs.map(makeTab);
+    this.folders = session.folders;
     this.active = this.tabs.find((tab) => tab.entry.id === session.activeId) ?? this.tabs[0] ?? null;
     this.hooks.changed();
     const paths = await launchPaths;
-    if (paths.length && this.canWriteSession) await this.openFiles(paths);
+    if (paths.length && this.canWriteSession) await this.openLaunchPaths(paths);
     if (this.active) await this.loadTab(this.active);
     else if (this.canWriteSession) await this.newDraft();
     if (!this.canWriteSession) this.hooks.notify("The existing session could not be read. Its file has been left in place.", true);
@@ -178,9 +190,9 @@ export class Workspace {
     this.hooks.changed();
   }
 
-  private persist(entries = this.tabs.map(({ entry }) => entry), active = this.active) {
+  private persist(entries = this.tabs.map(({ entry }) => entry), active = this.active, folders = this.folders) {
     if (!this.canWriteSession) throw new Error("The existing session cannot be replaced. Check ~/.pilcrow/session.json.");
-    const data: Session = { version: 1, tabs: entries, activeId: active?.entry.id ?? null };
+    const data: Session = { version: 1, tabs: entries, activeId: active?.entry.id ?? null, folders };
     return invoke("save_workspace", { kind: "session", data });
   }
 
@@ -208,6 +220,85 @@ export class Workspace {
   async pickFiles(): Promise<void> {
     const paths = await open({ multiple: true });
     if (paths) await this.openFiles(paths);
+  }
+
+  async pickFolder(): Promise<string | undefined> {
+    const path = await open({ directory: true, multiple: false });
+    if (path) return this.openFolders([path]);
+  }
+
+  async openLaunchPaths(paths: LaunchPath[]): Promise<string | undefined> {
+    await this.openFiles(paths.filter(({ kind }) => kind === "file").map(({ path }) => path));
+    return this.openFolders(paths.filter(({ kind }) => kind === "folder").map(({ path }) => path));
+  }
+
+  private async openFolders(paths: string[]): Promise<string | undefined> {
+    const folders = new Map(this.folders.map((path) => [pathKey(path), path]));
+    let opened: string | undefined;
+    for (const path of paths) {
+      try {
+        const resolved = await invoke<string>("resolve_folder", { path });
+        const key = pathKey(resolved);
+        opened = folders.get(key) ?? resolved;
+        folders.set(key, opened);
+      } catch (error) {
+        this.hooks.notify(String(error), true);
+      }
+    }
+    if (folders.size !== this.folders.length) await this.saveFolders([...folders.values()]);
+    return opened;
+  }
+
+  async removeFolder(path: string): Promise<void> {
+    const folders = this.folders.filter((folder) => folder !== path);
+    if (folders.length !== this.folders.length) await this.saveFolders(folders);
+  }
+
+  async trashFolderItem(root: string, path: string, folder: boolean): Promise<string> {
+    if (!this.canWriteSession) throw new Error("The existing session could not be read. Resolve that before deleting items.");
+    const files = this.tabs.flatMap((tab) => tab.entry.backing.kind === "file"
+      ? [{ id: tab.entry.id, path: tab.entry.backing.path, dirty: hasChanges(tab) }]
+      : []);
+    const result = await invoke<{ path: string; parent: string; affected: string[] }>(
+      "trash_folder_item", { root, path, folder, files },
+    );
+    const affected = new Set(result.affected.map(pathKey));
+    const removed = this.tabs.filter(({ entry: { backing } }) => backing.kind === "file" && affected.has(pathKey(backing.path)));
+    const remaining = this.tabs.filter((tab) => !removed.includes(tab));
+    const index = this.active ? this.tabs.indexOf(this.active) : -1;
+    const next = this.active && removed.includes(this.active)
+      ? remaining[Math.min(index, remaining.length - 1)] ?? null
+      : this.active;
+    const deleted = pathKey(result.path);
+    const separator = deleted.startsWith("/") ? "/" : "\\";
+    const folders = this.folders.filter((path) => {
+      const key = pathKey(path);
+      return !folder || (key !== deleted && !key.startsWith(`${deleted}${separator}`));
+    });
+    for (const tab of removed) {
+      window.clearTimeout(tab.backupTimer);
+      window.clearTimeout(tab.autoSaveTimer);
+    }
+    this.tabs = remaining;
+    this.active = next;
+    this.folders = folders;
+    try {
+      await this.persist();
+      for (const tab of removed) {
+        if (tab.state) await this.removeRecord(tab);
+      }
+    } catch (error) {
+      this.hooks.notify(`Moved to the Recycle Bin, but could not save the session: ${error}`, true);
+    }
+    this.hooks.changed();
+    if (next && !next.state && !next.error) await this.loadTab(next);
+    return result.parent;
+  }
+
+  private async saveFolders(folders: string[]): Promise<void> {
+    await this.persist(undefined, undefined, folders);
+    this.folders = folders;
+    this.hooks.changed();
   }
 
   async openFiles(paths: string[]): Promise<void> {

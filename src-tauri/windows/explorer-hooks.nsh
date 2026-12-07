@@ -1,4 +1,5 @@
 !define PILCROW_EXPLORER_VERB "Software\Classes\*\shell\app.pilcrow.editor"
+!define PILCROW_FOLDER_VERB "Software\Classes\Directory\shell\app.pilcrow.editor"
 !define PILCROW_OPEN_WITH "Software\Classes\Applications\${MAINBINARYNAME}.exe"
 
 !macro NSIS_HOOK_POSTINSTALL
@@ -7,6 +8,12 @@
   WriteRegStr SHCTX "${PILCROW_EXPLORER_VERB}" "NeverDefault" ""
   WriteRegStr SHCTX "${PILCROW_EXPLORER_VERB}" "MultiSelectModel" "Single"
   WriteRegStr SHCTX "${PILCROW_EXPLORER_VERB}\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
+
+  WriteRegStr SHCTX "${PILCROW_FOLDER_VERB}" "" "Open folder with Pilcrow"
+  WriteRegStr SHCTX "${PILCROW_FOLDER_VERB}" "Icon" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  WriteRegStr SHCTX "${PILCROW_FOLDER_VERB}" "NeverDefault" ""
+  WriteRegStr SHCTX "${PILCROW_FOLDER_VERB}" "MultiSelectModel" "Single"
+  WriteRegStr SHCTX "${PILCROW_FOLDER_VERB}\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
 
   ; Register in the standard Open with picker without assigning extension defaults.
   WriteRegStr SHCTX "${PILCROW_OPEN_WITH}" "FriendlyAppName" "Pilcrow"
@@ -33,6 +40,7 @@
 
 !macro NSIS_HOOK_POSTUNINSTALL
   DeleteRegKey SHCTX "${PILCROW_EXPLORER_VERB}"
+  DeleteRegKey SHCTX "${PILCROW_FOLDER_VERB}"
   DeleteRegKey SHCTX "${PILCROW_OPEN_WITH}"
   !insertmacro UPDATEFILEASSOC
 !macroend

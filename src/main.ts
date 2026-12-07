@@ -13,7 +13,8 @@ import { alignMarkdownTables } from "./align-tables";
 import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
 import { attachMinimap } from "./minimap";
-import { Workspace, hasChanges, isIndentation, languageOf, type Choice, type Tab } from "./workspace";
+import { attachFolderExplorer } from "./folder-explorer";
+import { Workspace, displayPath, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
 import "@fontsource/dm-mono/latin-400.css";
@@ -32,7 +33,7 @@ const languageForm = byId<HTMLFormElement>("language-form");
 const languageSearch = byId<HTMLInputElement>("language-search");
 const languageResults = byId<HTMLSelectElement>("language-results");
 const indentationSelect = byId<HTMLSelectElement>("indentation");
-const workspacePane = byId("workspace");
+const documentPanes = byId("document-panes");
 const preview = byId("preview");
 const previewBody = byId("preview-body");
 const previewDivider = byId("preview-divider");
@@ -99,6 +100,33 @@ let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
 const minimap = attachMinimap(view, byId("minimap"), highlight);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
+const folderExplorer = attachFolderExplorer(
+  byId("folders"), byId("folders-divider"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
+  {
+    openFile: (path) => void workspace.run(() => workspace.openFiles([path])),
+    removeFolder: (path) => void workspace.run(() => workspace.removeFolder(path)),
+    createItem: (root, parent, folder) => void workspace.run(async () => {
+      const name = await chooseFolderItemName(folder);
+      if (name === null) return;
+      const created = await invoke<{ path: string; parent: string }>("create_folder_item", { root, parent, name, folder });
+      await folderExplorer.refresh(created.parent, parent);
+      if (!folder) await workspace.openFiles([created.path]);
+    }),
+    deleteItem: (root, entry) => void workspace.run(async () => {
+      const choice = await ask(`Delete ${entry.name}?`,
+        `${displayPath(entry.path)} will be moved to the Recycle Bin${entry.folder ? " along with its contents" : ""}.`,
+        [{ label: "Cancel", value: "cancel" }, { label: "Delete", value: "delete" }]);
+      if (choice !== "delete") return;
+      setBusy(true);
+      try {
+        const parent = await workspace.trashFolderItem(root, entry.path, entry.folder);
+        await folderExplorer.refresh(parent);
+      } finally {
+        setBusy(false);
+      }
+    }),
+  },
+);
 let watchingFiles = false;
 let watchedFiles = "";
 let refreshTimer: number | undefined;
@@ -267,6 +295,18 @@ function ask(title: string, detail: string, choices: Choice[]): Promise<string> 
   });
 }
 
+function chooseFolderItemName(folder: boolean): Promise<string | null> {
+  const dialog = byId<HTMLDialogElement>("folder-name-dialog");
+  const field = byId<HTMLInputElement>("folder-item-name");
+  byId("folder-name-title").textContent = folder ? "New Folder" : "New File";
+  field.value = "";
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "create" ? field.value : null), { once: true });
+  });
+}
+
 function updateTab(tab: Tab) {
   const element = tabElements.get(tab);
   if (!element) return;
@@ -375,6 +415,8 @@ function updateIndentation() {
 function render() {
   renderTabs();
   const active = workspace.active;
+  const backing = active?.entry.backing;
+  folderExplorer.render(workspace.folders, backing?.kind === "file" ? backing.path : undefined);
   const next = active?.state ? active : null;
   const switched = renderedTab !== next;
   if (switched || (next?.state && next.state !== view.state)) {
@@ -552,7 +594,7 @@ indentationSelect.onchange = () => {
 
 function resizePreview(share: number) {
   previewShare = Math.max(32, Math.min(68, share));
-  workspacePane.style.setProperty("--preview-width", `${previewShare}%`);
+  documentPanes.style.setProperty("--preview-width", `${previewShare}%`);
   previewDivider.setAttribute("aria-valuenow", String(Math.round(previewShare)));
 }
 
@@ -566,7 +608,7 @@ previewDivider.onpointerdown = (event) => {
 previewDivider.onpointermove = (event) => {
   if (previewDrag?.pointerId !== event.pointerId) return;
   const width = previewDrag.width + previewDrag.startX - event.clientX;
-  resizePreview(width * 100 / workspacePane.clientWidth);
+  resizePreview(width * 100 / documentPanes.clientWidth);
 };
 previewDivider.onlostpointercapture = (event) => {
   if (previewDrag?.pointerId === event.pointerId) previewDrag = undefined;
@@ -705,6 +747,10 @@ void getVersion().then((version) => {
 
 byId("new").onclick = byId("new-tab").onclick = () => void workspace.run(() => workspace.newDraft());
 byId("open").onclick = () => void workspace.run(() => workspace.pickFiles());
+byId("open-folder").onclick = byId("add-folder").onclick = () => void workspace.run(async () => {
+  const folder = await workspace.pickFolder();
+  if (folder) folderExplorer.reveal(folder);
+});
 saveButton.onclick = () => saveActive();
 saveAsButton.onclick = () => saveActive(true);
 findButton.onclick = () => { if (renderedTab) openSearchPanel(view); };
@@ -853,8 +899,9 @@ function scheduleUpdateCheck() {
   if (workspace.config.autoUpdate) autoUpdateTimer = window.setTimeout(() => void checkUpdates(false), 3500);
 }
 
-async function launchFiles() {
-  await workspace.openFiles(await invoke<string[]>("take_launch_files"));
+async function openLaunchPaths() {
+  const folder = await workspace.openLaunchPaths(await invoke<LaunchPath[]>("take_launch_paths"));
+  if (folder) folderExplorer.reveal(folder);
 }
 
 async function start() {
@@ -862,11 +909,11 @@ async function start() {
     await workspace.initialize(themeEditor.load, (data) => {
       shortcuts.load(data);
       editorBindings = keymap.of(shortcuts.keymap());
-    }, invoke<string[]>("take_launch_files"));
+    }, invoke<LaunchPath[]>("take_launch_paths"));
     refreshShortcuts();
     await appWindow.onCloseRequested((event) => {
       event.preventDefault();
-      if (busy || question.open) return;
+      if (busy || document.querySelector("dialog[open]")) return;
       setBusy(true);
       void workspace.run(async () => {
         try {
@@ -881,7 +928,7 @@ async function start() {
     await appWindow.show();
     if (renderedTab) view.focus();
     await Promise.all([
-      listen("launch-files", () => void workspace.run(launchFiles)),
+      listen("launch-paths", () => void workspace.run(openLaunchPaths)),
       listen<string[] | null>("disk-files-changed", ({ payload }) => scheduleFileRefresh(payload)),
       appWindow.onDragDropEvent(({ payload }) => {
         if (payload.type === "drop" && !busy) void workspace.run(() => workspace.openFiles(payload.paths));
@@ -890,7 +937,7 @@ async function start() {
     watchingFiles = true;
     window.addEventListener("focus", () => scheduleFileRefresh(null));
     scheduleFileRefresh(null);
-    void workspace.run(launchFiles);
+    void workspace.run(openLaunchPaths);
     scheduleUpdateCheck();
   } catch (error) {
     notify(String(error), true);

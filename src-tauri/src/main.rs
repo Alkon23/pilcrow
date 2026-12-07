@@ -4,21 +4,38 @@ mod file_watch;
 mod files;
 mod window_geometry;
 
+use serde::Serialize;
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager, State, WebviewWindowBuilder};
 
-struct LaunchFiles(Mutex<Vec<PathBuf>>);
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum LaunchPath {
+    File { path: PathBuf },
+    Folder { path: PathBuf },
+}
 
-fn launch_paths(args: impl Iterator<Item = String>, cwd: PathBuf) -> Vec<PathBuf> {
+struct LaunchPaths(Mutex<Vec<LaunchPath>>);
+
+fn launch_paths(args: impl Iterator<Item = String>, cwd: PathBuf) -> Vec<LaunchPath> {
     args.skip(1)
         .filter(|arg| !arg.starts_with('-'))
         .map(|arg| cwd.join(arg))
-        .filter(|path| path.is_file())
+        .filter_map(|path| {
+            let metadata = path.metadata().ok()?;
+            if metadata.is_file() {
+                Some(LaunchPath::File { path })
+            } else if metadata.is_dir() {
+                Some(LaunchPath::Folder { path })
+            } else {
+                None
+            }
+        })
         .collect()
 }
 
 #[tauri::command]
-fn take_launch_files(pending: State<'_, LaunchFiles>) -> Vec<PathBuf> {
+fn take_launch_paths(pending: State<'_, LaunchPaths>) -> Vec<LaunchPath> {
     std::mem::take(&mut *pending.0.lock().unwrap())
 }
 
@@ -34,22 +51,22 @@ fn updates_configured(app: tauri::AppHandle) -> bool {
 }
 
 fn main() {
-    let initial_files = launch_paths(
+    let initial_paths = launch_paths(
         std::env::args(),
         std::env::current_dir().unwrap_or_default(),
     );
     let context = tauri::generate_context!();
     let mut builder = tauri::Builder::default()
-        .manage(LaunchFiles(Mutex::new(initial_files)))
+        .manage(LaunchPaths(Mutex::new(initial_paths)))
         .manage(file_watch::FileWatch::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            let pending = app.state::<LaunchFiles>();
+            let pending = app.state::<LaunchPaths>();
             pending
                 .0
                 .lock()
                 .unwrap()
                 .extend(launch_paths(args.into_iter(), cwd.into()));
-            let _ = app.emit("launch-files", ());
+            let _ = app.emit("launch-paths", ());
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
@@ -97,12 +114,16 @@ fn main() {
             files::validate_draft_folder,
             files::draft,
             files::recovery,
+            files::resolve_folder,
+            files::list_folder,
+            files::create_folder_item,
+            files::trash_folder_item,
             files::open_text,
             files::refresh_text,
             file_watch::watch_files,
             files::inspect_text,
             files::save_text,
-            take_launch_files,
+            take_launch_paths,
             updates_configured,
             window_geometry::save_window_geometry,
         ])

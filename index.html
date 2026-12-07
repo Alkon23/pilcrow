@@ -13,6 +13,7 @@
         <div id="file-menu" class="toolbar-panel" role="group" aria-label="File commands" hidden>
           <button id="new" type="button">New <kbd aria-hidden="true" hidden></kbd></button>
           <button id="open" type="button">Open… <kbd aria-hidden="true" hidden></kbd></button>
+          <button id="open-folder" type="button">Open Folder…</button>
           <button id="save" type="button" disabled>Save <kbd aria-hidden="true" hidden></kbd></button>
           <button id="save-as" type="button" disabled>Save as… <kbd aria-hidden="true" hidden></kbd></button>
           <div id="recent-documents" role="group" aria-labelledby="recent-heading" hidden>
@@ -32,31 +33,56 @@
           <button id="check-updates" type="button">Check for updates</button>
         </div>
       </div>
-      <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
     </header>
     <nav class="tabs-bar" aria-label="Open documents">
+      <button id="folders-toggle" class="icon-button" type="button" aria-controls="folders" aria-expanded="false" aria-label="Expand folder sidebar" title="Expand folder sidebar">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <!-- Tabler Icons by Paweł Kuna: https://github.com/tabler/tabler-icons/blob/master/LICENSE -->
+          <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm5-2v16"/>
+          <path class="sidebar-expand" d="m14 10l2 2l-2 2"/>
+          <path class="sidebar-collapse" d="m15 10l-2 2l2 2"/>
+        </svg>
+      </button>
       <div id="tabs" role="tablist" aria-label="Documents"></div>
       <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
+      <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
     </nav>
     <main id="workspace">
-      <div id="editor-pane" role="tabpanel" aria-label="Editor">
-        <div id="editor"></div>
-        <div id="minimap" aria-hidden="true" hidden>
-          <svg width="100%" height="100%">
-            <g class="minimap-text"></g>
-            <rect class="minimap-viewport" width="100%"></rect>
-          </svg>
+      <aside id="folders" aria-label="Folders" hidden>
+        <svg class="folder-icons" aria-hidden="true" width="0" height="0">
+          <symbol id="explorer-icon-folder" viewBox="0 0 16 16"><path d="M1.5 4h5l1.5 2h6.5v7h-13z"/></symbol>
+          <symbol id="explorer-icon-file" viewBox="0 0 16 16"><path d="M4 1.5h5l3 3v10H4zM9 1.5v3h3"/></symbol>
+        </svg>
+        <div class="folders-heading">
+          <span>Folders</span>
+          <button id="add-folder" class="icon-button" type="button" aria-label="Open Folder" title="Open Folder…">+</button>
         </div>
-        <section id="placeholder" aria-live="polite">
-          <p id="placeholder-message">Opening pilcrow…</p>
-          <button id="retry" type="button" hidden>Try again</button>
+        <div id="folder-tree">
+          <p class="folders-empty">No open folders. Use File → Open Folder to add one.</p>
+        </div>
+        <div id="folder-menu" class="toolbar-panel" role="menu" aria-label="File and folder actions" hidden></div>
+      </aside>
+      <div id="folders-divider" class="pane-divider" role="separator" aria-label="Resize folder sidebar" aria-controls="folders" aria-orientation="vertical" aria-valuemin="156" aria-valuemax="420" aria-valuenow="252" tabindex="0" hidden></div>
+      <div id="document-panes">
+        <div id="editor-pane" role="tabpanel" aria-label="Editor">
+          <div id="editor"></div>
+          <div id="minimap" aria-hidden="true" hidden>
+            <svg width="100%" height="100%">
+              <g class="minimap-text"></g>
+              <rect class="minimap-viewport" width="100%"></rect>
+            </svg>
+          </div>
+          <section id="placeholder" aria-live="polite">
+            <p id="placeholder-message">Opening pilcrow…</p>
+            <button id="retry" type="button" hidden>Try again</button>
+          </section>
+        </div>
+        <div id="preview-divider" class="pane-divider" role="separator" aria-label="Resize Markdown preview" aria-controls="preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
+        <section id="preview" aria-label="Markdown preview" hidden>
+          <div class="preview-label">Markdown preview</div>
+          <article id="preview-body"></article>
         </section>
       </div>
-      <div id="preview-divider" role="separator" aria-label="Resize Markdown preview" aria-controls="preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
-      <section id="preview" aria-label="Markdown preview" hidden>
-        <div class="preview-label">Markdown preview</div>
-        <article id="preview-body"></article>
-      </section>
     </main>
     <footer class="status">
       <div id="status-message" role="status" title=""></div>
@@ -156,6 +182,17 @@
       <h1 id="question-title"></h1>
       <p id="question-text"></p>
       <div id="question-buttons" class="dialog-actions"></div>
+    </dialog>
+    <dialog id="folder-name-dialog" aria-labelledby="folder-name-title">
+      <form method="dialog">
+        <h1 id="folder-name-title"></h1>
+        <label for="folder-item-name">Name</label>
+        <input id="folder-item-name" type="text" required autofocus autocomplete="off" spellcheck="false">
+        <div class="dialog-actions">
+          <button type="submit" value="cancel" formnovalidate>Cancel</button>
+          <button type="submit" value="create" class="primary">Create</button>
+        </div>
+      </form>
     </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
