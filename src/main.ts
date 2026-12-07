@@ -80,6 +80,8 @@ let previewDrag: { pointerId: number; startX: number; width: number } | undefine
 let busy = false;
 let checkingUpdates = false;
 let autoUpdateTimer: number | undefined;
+let statusTimer: number | undefined;
+let statusMessageId = 0;
 const loadedLanguages = new Map<LanguageId, Promise<Extension>>();
 const scrollPositions = new WeakMap<Tab, { top: number; left: number }>();
 const tabElements = new Map<Tab, { item: HTMLElement; name: HTMLButtonElement; title: Text; close: HTMLButtonElement }>();
@@ -291,9 +293,24 @@ function makeState(text: string): EditorState {
 }
 
 function notify(text: string, error = false) {
+  statusTimer = window.setTimeout(showStatus(text, error), error ? 8000 : 4000);
+}
+
+function showStatus(text: string, error = false) {
+  window.clearTimeout(statusTimer);
+  statusTimer = undefined;
+  const id = ++statusMessageId;
   statusMessage.textContent = text;
   statusMessage.title = text;
   statusMessage.classList.toggle("is-error", error);
+  return () => {
+    if (id !== statusMessageId) return;
+    statusMessageId++;
+    statusMessage.textContent = "";
+    statusMessage.title = "";
+    statusMessage.classList.remove("is-error");
+    statusTimer = undefined;
+  };
 }
 
 function ask(title: string, detail: string, choices: Choice[]): Promise<string> {
@@ -936,18 +953,20 @@ function setBusy(value: boolean) {
 async function checkUpdates(manual: boolean) {
   if (checkingUpdates || busy) return;
   checkingUpdates = true;
+  let dismissCheck: (() => void) | undefined;
   try {
     if (!(await invoke<boolean>("updates_configured"))) {
       if (manual) notify("This build has no GitHub release feed configured.");
       return;
     }
-    if (manual) notify("Checking for updates…");
+    if (manual) dismissCheck = showStatus("Checking for updates…");
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check({ timeout: 15_000 });
     if (!update) {
       if (manual) notify("pilcrow is up to date.");
       return;
     }
+    dismissCheck?.();
     try {
       await workspace.run(async () => {
         if (busy || (!manual && !workspace.config.autoUpdate)) return;
@@ -958,14 +977,15 @@ async function checkUpdates(manual: boolean) {
         );
         if (choice !== "install") return;
         setBusy(true);
+        let dismissProgress = showStatus("Downloading update…");
         try {
-          notify("Downloading update…");
           await update.download();
           await workspace.flush();
           await invoke("save_window_geometry");
-          notify("Installing update…");
+          dismissProgress = showStatus("Installing update…");
           await update.install();
         } finally {
+          dismissProgress();
           setBusy(false);
         }
       });
@@ -975,6 +995,7 @@ async function checkUpdates(manual: boolean) {
   } catch (error) {
     if (manual) notify(String(error), true);
   } finally {
+    dismissCheck?.();
     checkingUpdates = false;
   }
 }
