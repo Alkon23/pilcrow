@@ -348,6 +348,7 @@ function renderTabs() {
       const close = document.createElement("button");
       close.type = "button";
       close.className = "tab-close";
+      close.title = "Close File";
       close.onclick = () => void workspace.run(() => workspace.closeTab(tab));
       item.addEventListener("mousedown", (event) => {
         if (event.button === 1) event.preventDefault();
