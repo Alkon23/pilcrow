@@ -17,18 +17,29 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => 
   return renderer.renderToken(tokens, index, options);
 };
 
+function renderBody(text: string, offset = 0): string {
+  const env = {};
+  const tokens = markdown.parse(text, env);
+  for (const token of tokens) {
+    if (!token.block || !token.map || token.hidden || token.nesting < 0 || token.type === "inline") continue;
+    token.attrSet("data-source-line", String(offset + token.map[0]));
+  }
+  return markdown.renderer.render(tokens, markdown.options, env);
+}
+
 export function renderMarkdown(text: string): string {
   const opening = /^\uFEFF?---[ \t]*\r?\n/.exec(text);
-  if (!opening) return markdown.render(text);
+  if (!opening) return renderBody(text);
 
   const rest = text.slice(opening[0].length);
   const closing = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(rest);
-  if (!closing) return markdown.render(text);
+  if (!closing) return renderBody(text);
 
   const metadata = rest.slice(0, closing.index);
   const document = parseDocument(metadata, { prettyErrors: false });
-  if (document.errors.length || !isMap(document.contents)) return markdown.render(text);
+  if (document.errors.length || !isMap(document.contents)) return renderBody(text);
 
-  const body = rest.slice(closing.index + closing[0].length);
-  return `<details class="frontmatter"><summary>Frontmatter</summary><pre><code>${markdown.utils.escapeHtml(metadata.trimEnd())}</code></pre></details>${markdown.render(body)}`;
+  const bodyStart = opening[0].length + closing.index + closing[0].length;
+  const offset = text.slice(0, bodyStart).split("\n").length - 1;
+  return `<details class="frontmatter"><summary>Frontmatter</summary><pre><code>${markdown.utils.escapeHtml(metadata.trimEnd())}</code></pre></details>${renderBody(text.slice(bodyStart), offset)}`;
 }

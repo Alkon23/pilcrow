@@ -13,6 +13,7 @@ import { alignMarkdownTables } from "./align-tables";
 import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
 import { attachMinimap } from "./minimap";
+import { attachPreviewScroll } from "./preview-scroll";
 import { attachFolderExplorer } from "./folder-explorer";
 import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./workspace";
 import "@fontsource/manrope/latin-400.css";
@@ -103,6 +104,7 @@ const shortcuts = createShortcuts({
 let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
 const minimap = attachMinimap(view, byId("minimap"), highlight);
+const previewScroll = attachPreviewScroll(view, preview, previewBody);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
 const folderExplorer = attachFolderExplorer(
   byId("folders"), byId("folders-divider"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
@@ -276,6 +278,7 @@ function makeState(text: string): EditorState {
         if (update.docChanged || update.geometryChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
           minimap.refresh();
         }
+        if (update.geometryChanged) previewScroll.refresh();
         if (update.docChanged) {
           workspace.edit(tab);
           updateTab(tab);
@@ -471,6 +474,7 @@ function render() {
     renderedLanguage = undefined;
     languageGeneration++;
     previewBody.replaceChildren();
+    previewScroll.setDocument(undefined);
     if (next?.state) {
       view.setState(next.state);
       editorHost.hidden = false;
@@ -498,9 +502,11 @@ function render() {
   previewToggle.hidden = !active || languageOf(active) !== "markdown";
   previewToggle.disabled = !next;
   const showPreview = Boolean(next?.preview) && !previewToggle.hidden;
+  const openingPreview = preview.hidden && showPreview;
   preview.hidden = previewDivider.hidden = !showPreview;
   previewToggle.setAttribute("aria-pressed", String(showPreview));
   queuePreview();
+  if (openingPreview) previewScroll.refresh();
   updatePosition();
   if (watchingFiles && watchedFiles !== JSON.stringify(workspace.filePaths())) scheduleFileRefresh(null);
 }
@@ -537,16 +543,17 @@ function scheduleFileRefresh(paths: string[] | null) {
 function queuePreview() {
   window.clearTimeout(previewTimer);
   const request = ++previewGeneration;
-  const tab = renderedTab;
-  if (preview.hidden || !tab) return;
+  const doc = renderedTab?.state?.doc;
+  if (preview.hidden || !doc || previewScroll.hasDocument(doc)) return;
   previewTimer = window.setTimeout(async () => {
     try {
       const { renderMarkdown } = await import("./markdown");
-      if (request !== previewGeneration || renderedTab !== tab || !tab.state) return;
+      if (request !== previewGeneration || view.state.doc !== doc) return;
       const metadataOpen = previewBody.querySelector<HTMLDetailsElement>(".frontmatter")?.open;
-      previewBody.innerHTML = renderMarkdown(tab.state.doc.toString());
+      previewBody.innerHTML = renderMarkdown(doc.toString());
       const metadata = previewBody.querySelector<HTMLDetailsElement>(".frontmatter");
       if (metadataOpen && metadata) metadata.open = true;
+      previewScroll.setDocument(doc);
     } catch (error) {
       notify(String(error), true);
     }
