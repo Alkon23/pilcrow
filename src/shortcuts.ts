@@ -16,6 +16,17 @@ const standardKeys = [
   "Enter", "Delete", "Backspace", "Insert", "Space", "Tab", "Escape",
 ];
 const modifiers = ["Ctrl", "Alt", "Shift", "Meta"];
+const editorKeys: Partial<Record<string, string>> = {
+  copyLineDown: "Ctrl+D",
+  copyLineUp: "Ctrl+Shift+D",
+  deleteLine: "Ctrl+Shift+Delete",
+  findNext: "F3",
+  findPrevious: "Shift+F3",
+  gotoLine: "Ctrl+G",
+  moveLineDown: "Ctrl+Shift+ArrowDown",
+  moveLineUp: "Ctrl+Shift+ArrowUp",
+  toggleBlockComment: "Ctrl+Shift+/",
+};
 const actionLabels: Record<string, string> = {
   newFile: "New document", openFile: "Open files", saveFile: "Save", saveAs: "Save as",
   closeTab: "Close document tab", nextTab: "Next tab", previousTab: "Previous tab",
@@ -85,7 +96,6 @@ function createActions(app: AppActions): Action[] {
   add("insertIndentation", { key: "Tab", run: app.insertIndentation, scope: "editor", preventDefault: true });
   add("reindentDocument", { key: "Ctrl+Alt+L", run: app.reindentDocument, scope: "editor", preventDefault: true });
   add("indentLess", { key: "Shift+Tab", run: commands.indentLess, scope: "editor", preventDefault: true });
-  add("copyLineDown", { key: "Ctrl+D", run: commands.copyLineDown, scope: "editor", preventDefault: true });
   add("findInputNext", { key: "Enter", run: search.findNext, scope: "find-input", preventDefault: true });
   add("findInputPrevious", { key: "Shift+Enter", run: search.findPrevious, scope: "find-input", preventDefault: true });
   add("replaceInputNext", { key: "Enter", run: search.replaceNext, scope: "replace-input", preventDefault: true });
@@ -98,9 +108,11 @@ function createActions(app: AppActions): Action[] {
       if (!run) continue;
       const id = names.get(run);
       if (!id) throw new Error("An editor shortcut is missing a command name.");
+      const preferredKey = editorKeys[id];
+      if (preferredKey && actions.get(id)?.bindings.some((binding) => binding.scope === scope)) continue;
       add(id, {
-        key: id === "selectNextOccurrence" ? "Alt+J" : fromCodeMirror(original),
-        run, scope, preventDefault: entry.preventDefault, stopPropagation: entry.stopPropagation,
+        key: preferredKey ?? (id === "selectNextOccurrence" ? "Alt+J" : fromCodeMirror(original)),
+        run, scope, preventDefault: id === "copyLineDown" || entry.preventDefault, stopPropagation: entry.stopPropagation,
       });
     }
   }
@@ -192,6 +204,16 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
           }
           return [id, [...new Set(value.map(normalize))]];
         }));
+        const custom = actions.filter((action) => bindings[action.id])
+          .flatMap((action) => bindingsFor(action, bindings));
+        // A new default can overlap a shortcut the user could already save.
+        // Keep their shortcut and leave the default unassigned until they reset or remap it.
+        for (const action of actions) {
+          if (!editorKeys[action.id] || bindings[action.id]) continue;
+          if (action.bindings.some((binding) => custom.some((entry) =>
+            entry.key === binding.key && scopesOverlap(entry.scope, binding.scope),
+          ))) bindings[action.id] = [];
+        }
         validate(actions, bindings);
         overrides = bindings;
       } catch (reason) {
