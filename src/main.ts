@@ -1,6 +1,6 @@
 import { Compartment, countColumn, EditorSelection, EditorState, findColumn, type Extension } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, runScopeHandlers, type Command, type MouseSelectionStyle } from "@codemirror/view";
-import { history, indentMore, isolateHistory } from "@codemirror/commands";
+import { history, indentMore, isolateHistory, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
@@ -8,10 +8,13 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { detectLanguage, getLanguage, isLanguage, languageChoices, type LanguageId } from "./languages";
 import { alignMarkdownTables } from "./align-tables";
 import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
+import { attachTerminal } from "./terminal";
+import { attachContextMenu } from "./context-menu";
 import { attachMinimap } from "./minimap";
 import { attachPreviewScroll } from "./preview-scroll";
 import { attachFolderExplorer } from "./folder-explorer";
@@ -24,7 +27,10 @@ import "./style.css";
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const editorHost = byId("editor");
 const editorPane = byId("editor-pane");
+const editorMenu = attachContextMenu(byId("editor-menu"));
 const tabs = byId("tabs");
+const tabMenu = attachContextMenu(byId("tab-menu"));
+tabs.addEventListener("scroll", () => tabMenu.close(true));
 const placeholder = byId("placeholder");
 const statusMessage = byId("status-message");
 const position = byId("position");
@@ -108,6 +114,43 @@ const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(e
 const minimap = attachMinimap(view, byId("minimap"), highlight);
 const previewScroll = attachPreviewScroll(view, preview, previewBody);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
+const terminal = byId("terminal");
+const terminalPanel = attachTerminal(terminal, byId<HTMLButtonElement>("terminal-toggle"), () => {
+  const backing = workspace.active?.entry.backing;
+  return { file: backing?.kind === "file" ? backing.path : null, folder: workspace.folders[0] ?? null };
+}, notify);
+editorMenu.bind(view.contentDOM, () => {
+  const tab = renderedTab;
+  const backing = tab?.entry.backing;
+  if (!tab || backing?.kind !== "file") return [];
+  const { state } = view;
+  const hasSelection = state.selection.ranges.some((range) => !range.empty);
+  return [
+    ["Undo", () => undo(view), state.readOnly || undoDepth(state) === 0],
+    ["Redo", () => redo(view), state.readOnly || redoDepth(state) === 0],
+    ["Cut", () => document.execCommand("cut"), state.readOnly || !hasSelection],
+    ["Copy", () => document.execCommand("copy"), !hasSelection],
+    ["Paste", () => void pasteIntoEditor(tab), state.readOnly],
+    ["Select All", () => selectAll(view), state.doc.length === 0],
+    ["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })],
+  ];
+});
+view.scrollDOM.addEventListener("scroll", () => editorMenu.close(true));
+
+async function pasteIntoEditor(tab: Tab) {
+  const state = view.state;
+  try {
+    const text = await readText();
+    if (!text || renderedTab !== tab || view.state.doc !== state.doc ||
+        !view.state.selection.eq(state.selection) || view.state.readOnly) return;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    view.contentDOM.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+  } catch (error) {
+    notify(`Could not paste: ${String(error)}`, true);
+  }
+}
+
 const folderExplorer = attachFolderExplorer(
   byId("folders"), byId("folders-divider"), byId("panel-bar"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
   {
@@ -133,6 +176,7 @@ const folderExplorer = attachFolderExplorer(
       }
     }),
     showInExplorer: (entry) => void workspace.run(() => invoke("show_in_file_explorer", { path: entry.path })),
+    openInTerminal: (path) => terminalPanel.openAt({ folder: path }),
     deleteItem: (root, entry) => void workspace.run(async () => {
       const choice = await ask(`Delete ${entry.name}?`,
         `${displayPath(entry.path)} will be moved to the Recycle Bin${entry.folder ? " along with its contents" : ""}.`,
@@ -360,6 +404,8 @@ function updateTab(tab: Tab) {
   element.item.classList.toggle("is-dirty", changed);
   element.title.data = entry.label;
   const path = entry.backing.kind === "file" ? entry.backing.path : entry.label;
+  if (entry.backing.kind === "file") element.name.setAttribute("aria-haspopup", "menu");
+  else element.name.removeAttribute("aria-haspopup");
   const diskStatus = tab.diskError ? "file unavailable on disk" : tab.conflict ? "changed on disk" : "";
   element.name.title = tab.diskError ? `${path}\n${tab.diskError}` : diskStatus ? `${path}\n${diskStatus}` : path;
   element.name.setAttribute("aria-label", `${entry.label}${changed ? ", unsaved" : ""}${diskStatus ? `, ${diskStatus}` : ""}`);
@@ -371,6 +417,7 @@ function updateTab(tab: Tab) {
 function renderTabs() {
   for (const [tab, element] of tabElements) {
     if (workspace.tabs.includes(tab)) continue;
+    tabMenu.close(false);
     element.item.remove();
     tabElements.delete(tab);
   }
@@ -386,6 +433,11 @@ function renderTabs() {
       name.setAttribute("role", "tab");
       name.setAttribute("aria-controls", "editor-pane");
       name.onclick = () => void workspace.run(() => workspace.select(tab));
+      tabMenu.bind(item, () => {
+        const backing = tab.entry.backing;
+        if (backing.kind !== "file") return [];
+        return [["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })]];
+      }, name);
       const title = document.createTextNode("");
       name.append(title);
       const close = document.createElement("button");
@@ -484,6 +536,7 @@ function render() {
   const next = active?.state ? active : null;
   const switched = renderedTab !== next;
   if (switched || (next?.state && next.state !== view.state)) {
+    editorMenu.close(false);
     if (renderedTab) {
       scrollPositions.set(renderedTab, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
     }
@@ -853,6 +906,7 @@ window.addEventListener("keydown", (event) => {
     return;
   }
   if (busy || event.isComposing || event.getModifierState("AltGraph") ||
+      (event.target instanceof Node && terminal.contains(event.target)) ||
       document.querySelector("dialog[open]")) return;
   const field = event.target instanceof HTMLInputElement && event.target.closest(".cm-search") ? event.target.name : "";
   const scope = field === "search" ? "find-input" : field === "replace" ? "replace-input" : null;

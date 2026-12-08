@@ -3,6 +3,8 @@
 mod file_watch;
 mod files;
 mod fonts;
+#[cfg(windows)]
+mod terminal;
 mod window_geometry;
 
 use serde::Serialize;
@@ -51,6 +53,12 @@ fn updates_configured(app: tauri::AppHandle) -> bool {
         .is_some_and(|endpoints| !endpoints.is_empty())
 }
 
+#[cfg(not(windows))]
+#[tauri::command]
+fn start_terminal() -> Result<(), String> {
+    Err("Command Prompt requires Windows.".into())
+}
+
 fn main() {
     let initial_paths = launch_paths(
         std::env::args(),
@@ -74,11 +82,22 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
                 .build(),
         );
+    #[cfg(windows)]
+    {
+        builder = builder
+            .manage(terminal::Terminals::default())
+            .on_window_event(|window, event| {
+                if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                    window.state::<terminal::Terminals>().close_all();
+                }
+            });
+    }
     if context.config().plugins.0.contains_key("updater") {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
@@ -125,6 +144,18 @@ fn main() {
             files::open_text,
             files::refresh_text,
             file_watch::watch_files,
+            #[cfg(windows)]
+            terminal::start_terminal,
+            #[cfg(not(windows))]
+            start_terminal,
+            #[cfg(windows)]
+            terminal::write_terminal,
+            #[cfg(windows)]
+            terminal::resize_terminal,
+            #[cfg(windows)]
+            terminal::read_terminals,
+            #[cfg(windows)]
+            terminal::close_terminal,
             files::inspect_text,
             files::save_text,
             take_launch_paths,

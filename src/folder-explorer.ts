@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { attachContextMenu } from "./context-menu";
 import { displayPath, pathKey } from "./workspace";
 
 type FolderEntry = { name: string; path: string; folder: boolean };
@@ -9,6 +10,7 @@ type Actions = {
   createItem(root: string, parent: string, folder: boolean): void;
   renameItem(root: string, entry: FolderEntry): void;
   showInExplorer(entry: FolderEntry): void;
+  openInTerminal(path: string): void;
   deleteItem(root: string, entry: FolderEntry): void;
 };
 
@@ -39,9 +41,8 @@ export function attachFolderExplorer(
 ) {
   const roots = new Map<string, { group: HTMLElement; details: HTMLDetailsElement; load(): void }>();
   const workspace = pane.parentElement!;
-  const menu = pane.querySelector<HTMLElement>("#folder-menu")!;
+  const menu = attachContextMenu(pane.querySelector<HTMLElement>("#folder-menu")!);
   const directories = new WeakMap<HTMLDetailsElement, { path: string; key?: string; read(): Promise<void> }>();
-  let menuAnchor: HTMLElement | undefined;
   let folders: readonly string[] | undefined;
   let activeFile: string | null = null;
   let preferredWidth = 252;
@@ -58,7 +59,7 @@ export function attachFolderExplorer(
   }
 
   function setVisible(visible: boolean) {
-    if (!visible) closeMenu(false);
+    if (!visible) menu.close(false);
     pane.hidden = divider.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(visible));
     toggle.title = visible ? "Collapse folder sidebar" : "Expand folder sidebar";
@@ -89,49 +90,12 @@ export function attachFolderExplorer(
     resize(pane.clientWidth + (event.key === "ArrowLeft" ? -12 : 12), true);
   };
 
-  function closeMenu(restoreFocus: boolean) {
-    if (menu.hidden) return;
-    menu.hidden = true;
-    if (restoreFocus) menuAnchor?.focus();
-    menuAnchor = undefined;
-  }
-
-  document.addEventListener("pointerdown", (event) => {
-    if (event.target instanceof Node && !menu.contains(event.target)) closeMenu(false);
-  });
   pane.addEventListener("contextmenu", (event) => event.preventDefault());
-  window.addEventListener("resize", () => closeMenu(true));
-  tree.addEventListener("scroll", () => closeMenu(true));
-  menu.onkeydown = (event) => {
-    if (event.key === "Escape" || event.key === "Tab") {
-      if (event.key === "Escape") event.preventDefault();
-      closeMenu(true);
-      return;
-    }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    const buttons = [...menu.querySelectorAll("button")];
-    const index = buttons.findIndex((button) => button === document.activeElement);
-    const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-      : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-    buttons[next]?.focus();
-  };
+  tree.addEventListener("scroll", () => menu.close(true));
 
   function bindMenu(row: HTMLElement, entry: FolderEntry, root: string) {
     row.setAttribute("aria-haspopup", "menu");
-    row.oncontextmenu = (event) => {
-      event.preventDefault();
-      openMenu(event.clientX, event.clientY);
-    };
-    row.onkeydown = (event) => {
-      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-      event.preventDefault();
-      const { left, bottom } = row.getBoundingClientRect();
-      openMenu(left, bottom);
-    };
-
-    function openMenu(x: number, y: number) {
-      menuAnchor = row;
+    menu.bind(row, () => {
       const items: [string, () => void][] = [];
       if (entry.folder) {
         items.push(
@@ -139,26 +103,13 @@ export function attachFolderExplorer(
           ["New Folder…", () => actions.createItem(root, entry.path, true)],
         );
       }
-      items.push(
-        [entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry)],
-        ["Rename…", () => actions.renameItem(root, entry)],
-      );
+      items.push([entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry)]);
+      if (entry.folder) items.push(["Open in Terminal", () => actions.openInTerminal(entry.path)]);
+      items.push(["Rename…", () => actions.renameItem(root, entry)]);
       if (entry.path === root) items.push(["Close Folder", () => actions.removeFolder(root)]);
       items.push(["Delete…", () => actions.deleteItem(root, entry)]);
-      menu.replaceChildren(...items.map(([label, run]) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.setAttribute("role", "menuitem");
-        button.tabIndex = -1;
-        button.textContent = label;
-        button.onclick = () => { closeMenu(true); run(); };
-        return button;
-      }));
-      menu.hidden = false;
-      menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
-      menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-      menu.querySelector("button")?.focus();
-    }
+      return items;
+    });
   }
 
   function fileButton(entry: FolderEntry, root: string) {

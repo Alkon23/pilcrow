@@ -164,9 +164,27 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #panel-bar button:disabled { color: var(--muted); }
 #panel-bar button:focus-visible { outline-offset: -3px; }
 #panel-bar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-#folders-toggle[aria-expanded="true"] { position: relative; background: transparent; color: var(--accent-text); }
-#folders-toggle[aria-expanded="true"]::before { content: ""; position: absolute; inset: 6px auto 6px 0; width: 2px; background: currentColor; }
+#panel-bar [aria-expanded="true"] { position: relative; background: transparent; color: var(--accent-text); }
+#panel-bar [aria-expanded="true"]::before { content: ""; position: absolute; inset: 6px auto 6px 0; width: 2px; background: currentColor; }
+#document-area { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 #document-panes { display: flex; flex: 1; min-width: 0; min-height: 0; }
+#terminal {
+  display: flex;
+  flex: 0 0 var(--terminal-height, 240px);
+  flex-direction: column;
+  min-height: 0;
+  background: var(--canvas);
+}
+#terminal-divider { cursor: row-resize; background-size: 100% 1px; }
+#terminal-divider:is(:hover, :active, :focus-visible) { background-size: 100% 2px; }
+.terminal-bar { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 0 6px; border-bottom: 1px solid var(--divider); scrollbar-width: thin; }
+#terminal-tabs { display: flex; flex: 0 0 auto; gap: 3px; }
+#terminal-new { flex: 0 0 auto; min-height: 28px; padding-block: 0; }
+#terminal-sessions { display: flex; flex: 1; min-height: 0; }
+.terminal-session { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.terminal-screen { flex: 1; min-height: 0; overflow: hidden; margin: 4px 8px; }
+.terminal-screen > .xterm { height: 100%; }
+.terminal-status { padding: 3px 8px; color: var(--muted); font: 12px var(--code-font); }
 #folders {
   display: flex;
   flex: 0 0 var(--folders-width, 252px);
@@ -187,15 +205,16 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 }
 .folders-heading button { min-height: 28px; }
 #folder-tree { overflow: auto; padding: 4px; }
-#folder-menu { position: fixed; inset: auto; }
-#folder-menu button {
+.context-menu { position: fixed; inset: auto; }
+.context-menu:focus { outline: none; }
+.context-menu button {
   min-height: 28px;
   border: 0;
   background: transparent;
   text-align: left;
 }
-#folder-menu button:hover { background: var(--control-hover); }
-#folder-menu button:focus-visible { outline-offset: -2px; }
+.context-menu button:not(:disabled):hover { background: var(--control-hover); }
+.context-menu button:focus-visible { outline-offset: -2px; }
 #folder-tree:not(.is-empty) .folders-empty { display: none; }
 .folders-empty { margin: 8px; color: var(--muted); }
 .folder-root { position: relative; }

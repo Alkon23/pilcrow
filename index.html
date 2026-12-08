@@ -38,7 +38,9 @@
       <div id="tabs" role="tablist" aria-label="Documents"></div>
       <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
       <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
+      <div id="tab-menu" class="toolbar-panel context-menu" role="menu" aria-label="Document actions" hidden></div>
     </nav>
+    <div id="editor-menu" class="toolbar-panel context-menu" role="menu" aria-label="Editor actions" hidden></div>
     <main id="workspace">
       <div id="panel-bar" role="group" aria-label="Workspace panels">
         <div class="panel-bar-group" role="group" aria-label="Left panel">
@@ -50,7 +52,7 @@
           </button>
         </div>
         <div class="panel-bar-group" role="group" aria-label="Bottom panel">
-          <button class="icon-button" type="button" aria-label="Terminal (coming later)" title="Terminal (coming later)" disabled>
+          <button id="terminal-toggle" class="icon-button" type="button" aria-label="Terminal" aria-controls="terminal" aria-expanded="false" title="Terminal">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
           </button>
         </div>
@@ -67,27 +69,43 @@
         <div id="folder-tree">
           <p class="folders-empty">No open folders. Use File → Open Folder to add one.</p>
         </div>
-        <div id="folder-menu" class="toolbar-panel" role="menu" aria-label="File and folder actions" hidden></div>
+        <div id="folder-menu" class="toolbar-panel context-menu" role="menu" aria-label="File and folder actions" hidden></div>
       </aside>
       <div id="folders-divider" class="pane-divider" role="separator" aria-label="Resize folder sidebar" aria-controls="folders" aria-orientation="vertical" aria-valuemin="156" aria-valuemax="420" aria-valuenow="252" tabindex="0" hidden></div>
-      <div id="document-panes">
-        <div id="editor-pane" role="tabpanel" aria-label="Editor">
-          <div id="editor"></div>
-          <div id="minimap" aria-hidden="true" hidden>
-            <svg width="100%" height="100%">
-              <g class="minimap-text"></g>
-              <rect class="minimap-viewport" width="100%"></rect>
-            </svg>
+      <div id="document-area">
+        <div id="document-panes">
+          <div id="editor-pane" role="tabpanel" aria-label="Editor">
+            <div id="editor"></div>
+            <div id="minimap" aria-hidden="true" hidden>
+              <svg width="100%" height="100%">
+                <g class="minimap-text"></g>
+                <rect class="minimap-viewport" width="100%"></rect>
+              </svg>
+            </div>
+            <section id="placeholder" aria-live="polite">
+              <p id="placeholder-message">Opening pilcrow…</p>
+              <button id="retry" type="button" hidden>Try again</button>
+            </section>
           </div>
-          <section id="placeholder" aria-live="polite">
-            <p id="placeholder-message">Opening pilcrow…</p>
-            <button id="retry" type="button" hidden>Try again</button>
+          <div id="preview-divider" class="pane-divider" role="separator" aria-label="Resize Markdown preview" aria-controls="preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
+          <section id="preview" aria-label="Markdown preview" hidden>
+            <div class="preview-label">Markdown preview</div>
+            <article id="preview-body"></article>
           </section>
         </div>
-        <div id="preview-divider" class="pane-divider" role="separator" aria-label="Resize Markdown preview" aria-controls="preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
-        <section id="preview" aria-label="Markdown preview" hidden>
-          <div class="preview-label">Markdown preview</div>
-          <article id="preview-body"></article>
+        <section id="terminal" aria-label="Terminal" hidden>
+          <div id="terminal-divider" class="pane-divider" role="separator" aria-label="Resize terminal" aria-controls="terminal-sessions" aria-orientation="horizontal" tabindex="0"></div>
+          <div class="terminal-bar">
+            <div id="terminal-tabs" role="tablist" aria-label="Command Prompt sessions"></div>
+            <button id="terminal-new" class="icon-button" type="button" aria-label="New terminal session" title="New terminal session">+</button>
+          </div>
+          <div id="terminal-sessions"></div>
+          <template id="terminal-session-template">
+            <section class="terminal-session" role="tabpanel">
+              <div class="terminal-screen"></div>
+              <div class="terminal-status" role="status" hidden></div>
+            </section>
+          </template>
         </section>
       </div>
     </main>

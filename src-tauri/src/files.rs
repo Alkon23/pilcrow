@@ -738,7 +738,7 @@ pub async fn show_in_file_explorer(app: tauri::AppHandle, path: PathBuf) -> Resu
     .map_err(|error| error.to_string())?
 }
 
-fn shell_path(path: &Path) -> PathBuf {
+pub(crate) fn shell_path(path: &Path) -> PathBuf {
     if let Some(path) = path.to_str() {
         if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
             return PathBuf::from(format!(r"\\{unc}"));
