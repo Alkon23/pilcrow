@@ -109,7 +109,7 @@ const minimap = attachMinimap(view, byId("minimap"), highlight);
 const previewScroll = attachPreviewScroll(view, preview, previewBody);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
 const folderExplorer = attachFolderExplorer(
-  byId("folders"), byId("folders-divider"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
+  byId("folders"), byId("folders-divider"), byId("panel-bar"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
   {
     openFile: (path) => void workspace.run(() => workspace.openFiles([path])),
     removeFolder: (path) => void workspace.run(() => workspace.removeFolder(path)),

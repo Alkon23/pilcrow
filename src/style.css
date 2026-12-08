@@ -150,13 +150,22 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 }
 .icon-button { font-size: 20px; line-height: 1; padding-inline: 8px; }
 #preview-toggle { flex: 0 0 auto; margin-inline-start: auto; font-size: 12px; }
-#folders-toggle { display: grid; place-items: center; flex: 0 0 32px; min-height: 30px; padding: 0; }
-#folders-toggle[aria-expanded="true"] { background: var(--selection); color: var(--text); }
-#folders-toggle svg { width: 21px; height: 21px; }
-#folders-toggle[aria-expanded="true"] .sidebar-expand,
-#folders-toggle[aria-expanded="false"] .sidebar-collapse { display: none; }
-
 #workspace { display: flex; min-height: 0; overflow: hidden; background: var(--surface); }
+#panel-bar {
+  flex: 0 0 38px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--canvas);
+  border-right: 1px solid var(--divider);
+}
+.panel-bar-group { display: grid; padding-block: 4px; }
+#panel-bar button { display: grid; place-items: center; height: 38px; padding: 0; border: 0; border-radius: 0; color: var(--text); }
+#panel-bar button:disabled { color: var(--muted); }
+#panel-bar button:focus-visible { outline-offset: -3px; }
+#panel-bar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#folders-toggle[aria-expanded="true"] { position: relative; background: transparent; color: var(--accent-text); }
+#folders-toggle[aria-expanded="true"]::before { content: ""; position: absolute; inset: 6px auto 6px 0; width: 2px; background: currentColor; }
 #document-panes { display: flex; flex: 1; min-width: 0; min-height: 0; }
 #folders {
   display: flex;

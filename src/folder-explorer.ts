@@ -32,6 +32,7 @@ function entryLabel(entry: FolderEntry) {
 export function attachFolderExplorer(
   pane: HTMLElement,
   divider: HTMLElement,
+  panelBar: HTMLElement,
   toggle: HTMLButtonElement,
   tree: HTMLElement,
   actions: Actions,
@@ -48,7 +49,7 @@ export function attachFolderExplorer(
 
   function resize(value = preferredWidth, remember = false) {
     const minimum = 156;
-    const maximum = Math.min(420, Math.max(minimum, workspace.clientWidth - 340));
+    const maximum = Math.min(420, Math.max(minimum, workspace.clientWidth - panelBar.offsetWidth - 340));
     const width = Math.max(minimum, Math.min(maximum, value));
     if (remember) preferredWidth = width;
     pane.style.setProperty("--folders-width", `${width}px`);
@@ -77,7 +78,7 @@ export function attachFolderExplorer(
   };
   divider.onpointermove = (event) => {
     if (drag?.pointerId !== event.pointerId) return;
-    resize(event.clientX - workspace.getBoundingClientRect().left - drag.offset, true);
+    resize(event.clientX - pane.getBoundingClientRect().left - drag.offset, true);
   };
   divider.onlostpointercapture = (event) => {
     if (drag?.pointerId === event.pointerId) drag = undefined;

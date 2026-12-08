@@ -35,19 +35,26 @@
       </div>
     </header>
     <nav class="tabs-bar" aria-label="Open documents">
-      <button id="folders-toggle" class="icon-button" type="button" aria-controls="folders" aria-expanded="false" aria-label="Expand folder sidebar" title="Expand folder sidebar">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <!-- Tabler Icons by Paweł Kuna: https://github.com/tabler/tabler-icons/blob/master/LICENSE -->
-          <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm5-2v16"/>
-          <path class="sidebar-expand" d="m14 10l2 2l-2 2"/>
-          <path class="sidebar-collapse" d="m15 10l-2 2l2 2"/>
-        </svg>
-      </button>
       <div id="tabs" role="tablist" aria-label="Documents"></div>
       <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
       <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
     </nav>
     <main id="workspace">
+      <div id="panel-bar" role="group" aria-label="Workspace panels">
+        <div class="panel-bar-group" role="group" aria-label="Left panel">
+          <button id="folders-toggle" class="icon-button" type="button" aria-controls="folders" aria-expanded="false" aria-label="Expand folder sidebar" title="Expand folder sidebar">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          </button>
+          <button class="icon-button" type="button" aria-label="Git (coming later)" title="Git (coming later)" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m12-9a7 7 0 0 1-7 7H6"/></svg>
+          </button>
+        </div>
+        <div class="panel-bar-group" role="group" aria-label="Bottom panel">
+          <button class="icon-button" type="button" aria-label="Terminal (coming later)" title="Terminal (coming later)" disabled>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+          </button>
+        </div>
+      </div>
       <aside id="folders" aria-label="Folders" hidden>
         <svg class="folder-icons" aria-hidden="true" width="0" height="0">
           <symbol id="explorer-icon-folder" viewBox="0 0 16 16"><path d="M1.5 4h5l1.5 2h6.5v7h-13z"/></symbol>
