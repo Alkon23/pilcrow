@@ -248,6 +248,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #folder-tree button { border: 0; background: transparent; }
 #folder-tree :is(summary, button):hover { background: var(--control-hover); }
 #folder-tree .folder-file[aria-current="true"] { background: var(--selection); color: var(--text); }
+#folder-tree .folder-file:focus { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 #folder-tree :focus-visible { outline-offset: -2px; }
 #folder-tree svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.35; }
 .folder-entry-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

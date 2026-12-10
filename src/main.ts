@@ -141,6 +141,7 @@ editorMenu.bind(view.contentDOM, () => {
     ["Copy", () => document.execCommand("copy"), !hasSelection],
     ["Paste", () => void pasteIntoEditor(tab), state.readOnly],
     ["Select All", () => selectAll(view), state.doc.length === 0],
+    ["Open in Folder", () => openInFolder(backing.path)],
     ["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })],
   ];
 });
@@ -164,6 +165,7 @@ const folderExplorer = attachFolderExplorer(
   byId("folders"), byId("folders-divider"), byId("panel-bar"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
   {
     openFile: (path) => void workspace.run(() => workspace.openFiles([path])),
+    openInFolder,
     removeFolder: (path) => void workspace.run(() => workspace.removeFolder(path)),
     createItem: (root, parent, folder) => void workspace.run(async () => {
       const name = await chooseFolderItemName(folder);
@@ -201,6 +203,16 @@ const folderExplorer = attachFolderExplorer(
     }),
   },
 );
+
+function openInFolder(path: string) {
+  void workspace.run(async () => {
+    const folder = await workspace.openContainingFolder(path);
+    if (folder && !(await folderExplorer.revealFile(folder, path))) {
+      notify(`Could not locate ${displayPath(path)} in the folder panel.`, true);
+    }
+  });
+}
+
 let watchingFiles = false;
 let watchedFiles = "";
 let refreshTimer: number | undefined;
@@ -446,7 +458,10 @@ function renderTabs() {
       tabMenu.bind(item, () => {
         const backing = tab.entry.backing;
         if (backing.kind !== "file") return [];
-        return [["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })]];
+        return [
+          ["Open in Folder", () => openInFolder(backing.path)],
+          ["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })],
+        ];
       }, name);
       const title = document.createTextNode("");
       name.append(title);

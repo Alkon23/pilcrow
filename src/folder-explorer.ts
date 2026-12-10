@@ -4,8 +4,15 @@ import { displayPath, pathKey } from "./workspace";
 
 type FolderEntry = { name: string; path: string; folder: boolean };
 type FolderListing = { path: string; entries: FolderEntry[] };
+type Directory = {
+  path: string;
+  key?: string;
+  read(): Promise<void>;
+  readForReveal(): Promise<void>;
+};
 type Actions = {
   openFile(path: string): void;
+  openInFolder(path: string): void;
   removeFolder(path: string): void;
   createItem(root: string, parent: string, folder: boolean): void;
   renameItem(root: string, entry: FolderEntry): void;
@@ -42,7 +49,7 @@ export function attachFolderExplorer(
   const roots = new Map<string, { group: HTMLElement; details: HTMLDetailsElement; load(): void }>();
   const workspace = pane.parentElement!;
   const menu = attachContextMenu(pane.querySelector<HTMLElement>("#folder-menu")!);
-  const directories = new WeakMap<HTMLDetailsElement, { path: string; key?: string; read(): Promise<void> }>();
+  const directories = new WeakMap<HTMLDetailsElement, Directory>();
   let folders: readonly string[] | undefined;
   let activeFile: string | null = null;
   let preferredWidth = 252;
@@ -102,6 +109,8 @@ export function attachFolderExplorer(
           ["New File…", () => actions.createItem(root, entry.path, false)],
           ["New Folder…", () => actions.createItem(root, entry.path, true)],
         );
+      } else {
+        items.push(["Open in Folder", () => actions.openInFolder(entry.path)]);
       }
       items.push([entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry)]);
       if (entry.folder) items.push(["Open in Terminal", () => actions.openInTerminal(entry.path)]);
@@ -137,10 +146,23 @@ export function attachFolderExplorer(
     let requested = false;
     let generation = 0;
     let rows = new Map<string, HTMLElement>();
-    const directory: { path: string; key?: string; read(): Promise<void> } = { path: entry.path, read };
+    let pending: Promise<void> | undefined;
+    const directory: Directory = {
+      path: entry.path,
+      read,
+      readForReveal: () => pending ?? read(),
+    };
     directories.set(details, directory);
 
-    async function read() {
+    function read() {
+      const request = readListing().finally(() => {
+        if (pending === request) pending = undefined;
+      });
+      pending = request;
+      return request;
+    }
+
+    async function readListing() {
       requested = true;
       const request = ++generation;
       const progress = document.createElement("div");
@@ -216,6 +238,15 @@ export function attachFolderExplorer(
     root.load();
   }
 
+  function reveal(path: string) {
+    const root = roots.get(path);
+    if (!root) return;
+    root.details.open = true;
+    setVisible(true);
+    root.group.scrollIntoView({ block: "nearest" });
+    return root;
+  }
+
   return {
     async refresh(path: string, expandPath?: string) {
       const key = pathKey(path);
@@ -253,12 +284,25 @@ export function attachFolderExplorer(
       tree.classList.toggle("is-empty", paths.length === 0);
       if (firstFolders) setVisible(true);
     },
-    reveal(path: string) {
-      const root = roots.get(path);
-      if (!root) return;
-      root.details.open = true;
-      setVisible(true);
-      root.group.scrollIntoView({ block: "nearest" });
+    reveal,
+    async revealFile(rootPath: string, path: string): Promise<boolean> {
+      const fileKey = pathKey(path);
+      const separator = fileKey.startsWith("/") ? "/" : "\\";
+      let details = reveal(rootPath)?.details;
+      while (details) {
+        details.open = true;
+        await directories.get(details)!.readForReveal();
+        const files = details.querySelectorAll<HTMLButtonElement>(":scope > .folder-contents > .folder-file");
+        const file = [...files].find((row) => row.dataset.pathKey === fileKey);
+        if (file) {
+          file.scrollIntoView({ block: "nearest" });
+          file.focus({ preventScroll: true });
+          return true;
+        }
+        details = [...details.querySelectorAll<HTMLDetailsElement>(":scope > .folder-contents > details")]
+          .find((child) => fileKey.startsWith(pathKey(directories.get(child)!.path) + separator));
+      }
+      return false;
     },
   };
 }

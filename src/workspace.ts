@@ -241,6 +241,28 @@ export class Workspace {
     return this.openFolders(paths.filter(({ kind }) => kind === "folder").map(({ path }) => path));
   }
 
+  async openContainingFolder(path: string): Promise<string | undefined> {
+    const key = pathKey(path);
+    const separator = key.startsWith("/") ? "/" : "\\";
+    let closest: string | undefined;
+    let closestLength = 0;
+    for (const folder of this.folders) {
+      const folderKey = pathKey(folder);
+      const prefix = folderKey.endsWith(separator) ? folderKey : folderKey + separator;
+      if (prefix.length > closestLength && key.startsWith(prefix)) {
+        closest = folder;
+        closestLength = prefix.length;
+      }
+    }
+    if (closest !== undefined) return closest;
+
+    const split = separator === "/" ? path.lastIndexOf("/") : Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    if (split < 0) throw new Error(`Could not find the parent folder of ${displayPath(path)}.`);
+    // Keep the separator on drive and filesystem roots so they remain absolute.
+    const rootParent = key.indexOf(separator) === key.lastIndexOf(separator);
+    return this.openFolders([path.slice(0, rootParent ? split + 1 : split)]);
+  }
+
   private async openFolders(paths: string[]): Promise<string | undefined> {
     const folders = new Map(this.folders.map((path) => [pathKey(path), path]));
     let opened: string | undefined;
