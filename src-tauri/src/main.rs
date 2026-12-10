@@ -136,6 +136,7 @@ fn main() {
             files::draft,
             files::recovery,
             files::resolve_folder,
+            files::resolve_file_folder,
             files::list_folder,
             files::create_folder_item,
             files::rename_folder_item,

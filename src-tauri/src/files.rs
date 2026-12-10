@@ -473,6 +473,61 @@ pub async fn resolve_folder(path: PathBuf) -> Result<PathBuf, String> {
     .map_err(|error| error.to_string())?
 }
 
+fn is_git_worktree(folder: &Path) -> bool {
+    let marker = folder.join(".git");
+    if marker.is_dir() {
+        return marker.join("HEAD").is_file();
+    }
+    if !marker.is_file() {
+        return false;
+    }
+
+    // Linked worktrees and submodules store the metadata directory in a gitfile.
+    let mut gitfile = String::new();
+    if fs::File::open(marker)
+        .and_then(|file| file.take(8192).read_to_string(&mut gitfile))
+        .is_err()
+    {
+        return false;
+    }
+    gitfile
+        .strip_prefix("gitdir: ")
+        .map(|target| target.trim_end_matches(['\r', '\n']))
+        .filter(|target| !target.is_empty())
+        .is_some_and(|target| folder.join(target).join("HEAD").is_file())
+}
+
+#[derive(Serialize)]
+pub struct FileFolder {
+    folder: PathBuf,
+    path: PathBuf,
+}
+
+#[tauri::command]
+pub async fn resolve_file_folder(path: PathBuf) -> Result<FileFolder, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let parent = path
+            .parent()
+            .ok_or_else(|| format!("Could not find the parent folder of {}.", path.display()))?;
+        let name = path
+            .file_name()
+            .ok_or_else(|| format!("Expected a file path: {}.", path.display()))?;
+        let parent =
+            folder_path(parent).map_err(|error| message("Could not open folder", parent, error))?;
+        let folder = parent
+            .ancestors()
+            .find(|folder| is_git_worktree(folder))
+            .unwrap_or(&parent)
+            .to_path_buf();
+        Ok(FileFolder {
+            folder,
+            path: parent.join(name),
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 fn read_folder(path: &Path) -> io::Result<FolderListing> {
     let resolved = folder_path(path)?;
     let mut entries = Vec::new();

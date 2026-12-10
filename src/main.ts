@@ -207,8 +207,8 @@ const folderExplorer = attachFolderExplorer(
 
 function openInFolder(path: string) {
   void workspace.run(async () => {
-    const folder = await workspace.openContainingFolder(path);
-    if (folder && !(await folderExplorer.revealFile(folder, path))) {
+    const target = await workspace.openContainingFolder(path);
+    if (!(await folderExplorer.revealFile(target.folder, target.path))) {
       notify(`Could not locate ${displayPath(path)} in the folder panel.`, true);
     }
   });

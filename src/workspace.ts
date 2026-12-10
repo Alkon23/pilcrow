@@ -241,7 +241,19 @@ export class Workspace {
     return this.openFolders(paths.filter(({ kind }) => kind === "folder").map(({ path }) => path));
   }
 
-  async openContainingFolder(path: string): Promise<string | undefined> {
+  async openContainingFolder(path: string): Promise<{ folder: string; path: string }> {
+    const openFolder = this.findContainingFolder(path);
+    if (openFolder !== undefined) return { folder: openFolder, path };
+
+    const resolved = await invoke<{ folder: string; path: string }>("resolve_file_folder", { path });
+    const canonicalMatch = this.findContainingFolder(resolved.path);
+    if (canonicalMatch !== undefined) return { folder: canonicalMatch, path: resolved.path };
+
+    await this.saveFolders([...this.folders, resolved.folder]);
+    return resolved;
+  }
+
+  private findContainingFolder(path: string): string | undefined {
     const key = pathKey(path);
     const separator = key.startsWith("/") ? "/" : "\\";
     let closest: string | undefined;
@@ -254,13 +266,7 @@ export class Workspace {
         closestLength = prefix.length;
       }
     }
-    if (closest !== undefined) return closest;
-
-    const split = separator === "/" ? path.lastIndexOf("/") : Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    if (split < 0) throw new Error(`Could not find the parent folder of ${displayPath(path)}.`);
-    // Keep the separator on drive and filesystem roots so they remain absolute.
-    const rootParent = key.indexOf(separator) === key.lastIndexOf(separator);
-    return this.openFolders([path.slice(0, rootParent ? split + 1 : split)]);
+    return closest;
   }
 
   private async openFolders(paths: string[]): Promise<string | undefined> {
