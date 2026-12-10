@@ -143,6 +143,7 @@ editorMenu.bind(view.contentDOM, () => {
     ["Select All", () => selectAll(view), state.doc.length === 0],
     ["Open in Folder", () => openInFolder(backing.path)],
     ["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })],
+    ["Show in File Explorer", () => showInExplorer(backing.path)],
   ];
 });
 view.scrollDOM.addEventListener("scroll", () => editorMenu.close(true));
@@ -186,7 +187,7 @@ const folderExplorer = attachFolderExplorer(
         setBusy(false);
       }
     }),
-    showInExplorer: (entry) => void workspace.run(() => invoke("show_in_file_explorer", { path: entry.path })),
+    showInExplorer,
     openInTerminal: (path) => terminalPanel.openAt({ folder: path }),
     deleteItem: (root, entry) => void workspace.run(async () => {
       const choice = await ask(`Delete ${entry.name}?`,
@@ -211,6 +212,10 @@ function openInFolder(path: string) {
       notify(`Could not locate ${displayPath(path)} in the folder panel.`, true);
     }
   });
+}
+
+function showInExplorer(path: string) {
+  void workspace.run(() => invoke("show_in_file_explorer", { path }));
 }
 
 let watchingFiles = false;
@@ -461,6 +466,7 @@ function renderTabs() {
         return [
           ["Open in Folder", () => openInFolder(backing.path)],
           ["Open in Terminal", () => terminalPanel.openAt({ file: backing.path })],
+          ["Show in File Explorer", () => showInExplorer(backing.path)],
         ];
       }, name);
       const title = document.createTextNode("");

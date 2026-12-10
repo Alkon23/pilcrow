@@ -16,7 +16,7 @@ type Actions = {
   removeFolder(path: string): void;
   createItem(root: string, parent: string, folder: boolean): void;
   renameItem(root: string, entry: FolderEntry): void;
-  showInExplorer(entry: FolderEntry): void;
+  showInExplorer(path: string): void;
   openInTerminal(path: string): void;
   deleteItem(root: string, entry: FolderEntry): void;
 };
@@ -112,7 +112,7 @@ export function attachFolderExplorer(
       } else {
         items.push(["Open in Folder", () => actions.openInFolder(entry.path)]);
       }
-      items.push([entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry)]);
+      items.push([entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry.path)]);
       if (entry.folder) items.push(["Open in Terminal", () => actions.openInTerminal(entry.path)]);
       items.push(["Rename…", () => actions.renameItem(root, entry)]);
       if (entry.path === root) items.push(["Close Folder", () => actions.removeFolder(root)]);
