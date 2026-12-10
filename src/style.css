@@ -185,6 +185,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .terminal-session { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .terminal-screen { flex: 1; min-height: 0; overflow: hidden; margin: 4px 8px; }
 .terminal-screen > .xterm { height: 100%; }
+.terminal-screen .xterm-viewport { background-color: var(--canvas); }
 .terminal-status { padding: 3px 8px; color: var(--muted); font: 12px var(--code-font); }
 #folders {
   display: flex;
