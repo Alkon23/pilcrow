@@ -885,13 +885,15 @@ const closeFileMenu = bindToolbarDropdown("file", () => {
 });
 const closeAboutMenu = bindToolbarDropdown("about");
 
-const githubLink = byId<HTMLAnchorElement>("github-link");
-githubLink.onclick = (event) => {
-  event.preventDefault();
-  void import("@tauri-apps/plugin-opener")
-    .then(({ openUrl }) => openUrl(githubLink.href))
-    .catch((error: unknown) => notify(`Could not open GitHub: ${String(error)}`, true));
-};
+for (const [id, label] of [["github-link", "GitHub"], ["dev-tools-link", "Dev Tools"]]) {
+  const link = byId<HTMLAnchorElement>(id);
+  link.onclick = (event) => {
+    event.preventDefault();
+    void import("@tauri-apps/plugin-opener")
+      .then(({ openUrl }) => openUrl(link.href))
+      .catch((error: unknown) => notify(`Could not open ${label}: ${String(error)}`, true));
+  };
+}
 byId("check-updates").onclick = () => void checkUpdates(true);
 void getVersion().then((version) => {
   const label = byId("app-version");
