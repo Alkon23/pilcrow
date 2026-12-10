@@ -38,6 +38,7 @@
       <div id="tabs" role="tablist" aria-label="Documents"></div>
       <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
       <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
+      <button id="csv-toggle" type="button" aria-controls="csv-pane" aria-pressed="false" hidden>Table</button>
       <div id="tab-menu" class="toolbar-panel context-menu" role="menu" aria-label="Document actions" hidden></div>
     </nav>
     <div id="editor-menu" class="toolbar-panel context-menu" role="menu" aria-label="Editor actions" hidden></div>
@@ -76,6 +77,35 @@
         <div id="document-panes">
           <div id="editor-pane" role="tabpanel" aria-label="Editor">
             <div id="editor"></div>
+            <section id="csv-pane" aria-label="CSV table view" hidden>
+              <div class="csv-tools" role="group" aria-label="CSV table tools">
+                <button class="icon-button" id="csv-add" type="button" aria-label="Add row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+                <button class="icon-button" id="csv-delete" type="button" aria-label="Delete selected row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
+                </button>
+                <button class="icon-button" id="csv-up" type="button" aria-label="Move row up">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 11 6-6 6 6m-6-6v14"/></svg>
+                </button>
+                <button class="icon-button" id="csv-down" type="button" aria-label="Move row down">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 13 6 6 6-6m-6 6V5"/></svg>
+                </button>
+                <input id="csv-search" type="search" aria-label="Search cells" placeholder="Search cells…" autocomplete="off" spellcheck="false">
+                <button class="icon-button" id="csv-configure" type="button" aria-label="Reconfigure" aria-haspopup="dialog" aria-controls="csv-dialog">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10M10 4v4m9 2v4M6 16v4"/></svg>
+                </button>
+              </div>
+              <p id="csv-message" role="status" hidden></p>
+              <div id="csv-grid">
+                <table id="csv-table" aria-label="CSV data"></table>
+              </div>
+              <div id="csv-pages" hidden>
+                <button id="csv-previous" type="button" aria-label="Previous page">‹</button>
+                <span id="csv-page-status" role="status"></span>
+                <button id="csv-next" type="button" aria-label="Next page">›</button>
+              </div>
+            </section>
             <div id="minimap" aria-hidden="true" hidden>
               <svg width="100%" height="100%">
                 <g class="minimap-text"></g>
@@ -121,6 +151,31 @@
         <option value="4">4 spaces</option>
       </select>
     </footer>
+    <dialog id="csv-dialog" aria-labelledby="csv-title">
+      <form id="csv-form">
+        <h1 id="csv-title">CSV table settings</h1>
+        <label class="field" for="csv-separator">
+          <strong>Separator</strong>
+          <select id="csv-separator" autofocus>
+            <option value=",">Comma (,)</option>
+            <option value=";">Semicolon (;)</option>
+            <option value="tab">Tab</option>
+            <option value="custom">Custom character</option>
+          </select>
+        </label>
+        <label class="field" id="csv-custom-field" for="csv-custom" hidden>
+          <strong>Custom separator</strong>
+          <input id="csv-custom" type="text" autocomplete="off" spellcheck="false" aria-describedby="csv-config-error">
+        </label>
+        <p id="csv-config-error" class="form-error" role="status"></p>
+        <label class="toggle-row">First row as column headers <input id="csv-first-row" type="checkbox"></label>
+        <label class="toggle-row">First column as row headers <input id="csv-first-column" type="checkbox"></label>
+        <div class="dialog-actions">
+          <button id="csv-cancel" type="button">Cancel</button>
+          <button class="primary" type="submit">Apply</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="language-dialog" aria-labelledby="language-title">
       <form id="language-form">
         <h1 id="language-title">Document language</h1>

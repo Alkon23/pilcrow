@@ -11,6 +11,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { detectLanguage, getLanguage, isLanguage, languageChoices, type LanguageId } from "./languages";
 import { alignMarkdownTables } from "./align-tables";
+import { attachCsvTable } from "./csv-table";
 import { attachThemeEditor } from "./theme";
 import { createShortcuts } from "./shortcuts";
 import { attachTerminal } from "./terminal";
@@ -108,12 +109,20 @@ const shortcuts = createShortcuts({
   tabLeft: command(() => cycleTabs(-1, true)),
   insertIndentation,
   reindentDocument,
+  findInCsv: command(() => csvTable.focusSearch()),
 }, refreshShortcuts, notify);
 let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
 const minimap = attachMinimap(view, byId("minimap"), highlight);
 const previewScroll = attachPreviewScroll(view, preview, previewBody);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
+const csvTable = attachCsvTable({
+  changed: render,
+  edit(doc, change, rowAction) {
+    if (view.state.doc !== doc || view.state.readOnly || doc.sliceString(change.from, change.to) === change.insert) return;
+    view.dispatch({ changes: change, annotations: rowAction ? isolateHistory.of("full") : undefined });
+  },
+});
 const terminal = byId("terminal");
 const terminalPanel = attachTerminal(terminal, byId<HTMLButtonElement>("terminal-toggle"), () => {
   const backing = workspace.active?.entry.backing;
@@ -329,6 +338,7 @@ function makeState(text: string): EditorState {
           workspace.edit(tab);
           updateTab(tab);
           queuePreview();
+          csvTable.sync(update.state.doc);
         }
         if (update.docChanged || update.selectionSet) updatePosition();
       }),
@@ -468,7 +478,7 @@ function renderTabs() {
 }
 
 function updatePosition() {
-  if (!renderedTab) { position.textContent = ""; return; }
+  if (!renderedTab || csvTable.isOpen(renderedTab)) { position.textContent = ""; return; }
   const cursor = view.state.selection.main.head;
   const line = view.state.doc.lineAt(cursor);
   position.textContent = `Ln ${line.number}, Col ${cursor - line.from + 1}`;
@@ -517,7 +527,7 @@ function updateLanguage(tab: Tab) {
 }
 
 function updateIndentation() {
-  indentationSelect.disabled = !renderedTab;
+  indentationSelect.disabled = !renderedTab || csvTable.isOpen(renderedTab);
   if (!renderedTab) return;
   const indentation = workspace.indentationFor(languageOf(renderedTab));
   indentationSelect.value = indentation;
@@ -535,6 +545,7 @@ function render() {
   folderExplorer.render(workspace.folders, backing?.kind === "file" ? backing.path : undefined);
   const next = active?.state ? active : null;
   const switched = renderedTab !== next;
+  const showTable = csvTable.isOpen(next);
   if (switched || (next?.state && next.state !== view.state)) {
     editorMenu.close(false);
     if (renderedTab) {
@@ -550,10 +561,10 @@ function render() {
       editorHost.hidden = false;
       const scroll = scrollPositions.get(next);
       if (scroll) view.scrollDOM.scrollTo(scroll.left, scroll.top);
-      if (switched && !document.querySelector("dialog[open]")) view.focus();
+      if (switched && !showTable && !document.querySelector("dialog[open]")) view.focus();
     }
   }
-  editorHost.hidden = !next;
+  editorHost.hidden = !next || showTable;
   placeholder.hidden = Boolean(next);
   byId("placeholder-message").textContent = active?.error ?? (active ? "Opening document…" : "No open documents. Use File → New to start.");
   retryButton.hidden = !active?.error;
@@ -568,8 +579,9 @@ function render() {
   if (next && view.lineWrapping !== workspace.config.lineWrapping) {
     view.dispatch({ effects: wrappingMode.reconfigure(workspace.config.lineWrapping ? EditorView.lineWrapping : []) });
   }
-  minimap.setVisible(Boolean(next) && workspace.config.showMinimap);
-  previewToggle.hidden = !active || languageOf(active) !== "markdown";
+  csvTable.render(active, next?.state?.doc);
+  minimap.setVisible(Boolean(next) && !showTable && workspace.config.showMinimap);
+  previewToggle.hidden = showTable || !active || languageOf(active) !== "markdown";
   previewToggle.disabled = !next;
   const showPreview = Boolean(next?.preview) && !previewToggle.hidden;
   const openingPreview = preview.hidden && showPreview;
@@ -874,7 +886,10 @@ byId("open-folder").onclick = byId("add-folder").onclick = () => void workspace.
 });
 saveButton.onclick = () => saveActive();
 saveAsButton.onclick = () => saveActive(true);
-findButton.onclick = () => { if (renderedTab) openSearchPanel(view); };
+findButton.onclick = () => {
+  if (csvTable.isOpen(renderedTab)) csvTable.focusSearch();
+  else if (renderedTab) openSearchPanel(view);
+};
 retryButton.onclick = () => {
   if (workspace.active) void workspace.run(() => workspace.active ? workspace.loadTab(workspace.active) : Promise.resolve());
 };
@@ -914,6 +929,14 @@ window.addEventListener("keydown", (event) => {
     closeFileMenu();
     closeAboutMenu();
   } else {
+    const tableScope = csvTable.shortcutScope(event.target);
+    if (tableScope) {
+      if (runScopeHandlers(view, event, tableScope)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (!scope) return;
     if (!runScopeHandlers(view, event, scope)) {
       if (event.key !== "Enter") return;

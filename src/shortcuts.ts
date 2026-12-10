@@ -7,7 +7,7 @@ type Binding = { key: string; scope: string; run: Command; preventDefault?: bool
 type Action = { id: string; label: string; bindings: Binding[] };
 type Overrides = Record<string, string[]>;
 type AppActions = Record<
-  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument",
+  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument" | "findInCsv",
   Command
 >;
 
@@ -110,10 +110,13 @@ function createActions(app: AppActions): Action[] {
       if (!id) throw new Error("An editor shortcut is missing a command name.");
       const preferredKey = editorKeys[id];
       if (preferredKey && actions.get(id)?.bindings.some((binding) => binding.scope === scope)) continue;
-      add(id, {
+      const binding = {
         key: preferredKey ?? (id === "selectNextOccurrence" ? "Alt+J" : fromCodeMirror(original)),
         run, scope, preventDefault: id === "copyLineDown" || entry.preventDefault, stopPropagation: entry.stopPropagation,
-      });
+      };
+      add(id, binding);
+      if (id === "undo" || id === "redo") add(id, { ...binding, scope: "csv", preventDefault: true });
+      if (id === "openSearchPanel") add(id, { ...binding, scope: "csv csv-search", run: app.findInCsv });
     }
   }
   return [...actions.values()];
@@ -224,14 +227,15 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
       const bindings = actions.flatMap((action) => bindingsFor(action, overrides).map((binding) => ({
         ...binding, key: toCodeMirror(binding.key),
       })));
-      // Keep native contenteditable behavior from silently restoring a removed editor binding.
+      // Keep native text editing from silently restoring a removed editor binding.
       for (const action of actions) {
         if (!overrides[action.id]) continue;
         for (const binding of action.bindings) {
-          if (!binding.scope.split(" ").includes("editor")) continue;
+          const scope = binding.scope === "csv" ? "csv" : "editor";
+          if (!binding.scope.split(" ").includes(scope)) continue;
           const key = toCodeMirror(binding.key);
-          if (!bindings.some((entry) => entry.key === key && entry.scope.split(" ").includes("editor"))) {
-            bindings.push({ ...binding, key, scope: "editor", run: () => false, preventDefault: true });
+          if (!bindings.some((entry) => entry.key === key && entry.scope.split(" ").includes(scope))) {
+            bindings.push({ ...binding, key, scope, run: () => false, preventDefault: true });
           }
         }
       }
