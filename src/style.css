@@ -86,7 +86,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   background: var(--surface);
 }
 .toolbar-panel button { text-align: left; }
-.toolbar-panel button:has(> kbd:not([hidden])), #github-link {
+.toolbar-panel button:has(> kbd:not([hidden])), #about-menu > a {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -97,7 +97,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   font: inherit;
   text-align: right;
 }
-#github-link {
+#about-menu > a {
   min-height: 26px;
   padding: 0 8px;
   border: 1px solid transparent;
@@ -105,7 +105,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   color: var(--label);
   text-decoration: none;
 }
-#github-link:hover { background: var(--control-hover); color: var(--text); }
+#about-menu > a:hover { background: var(--control-hover); color: var(--text); }
 #app-version { padding: 3px 8px; }
 #file-menu:has(#recent-documents:not([hidden])) {
   grid-template-columns: minmax(0, 1fr);
