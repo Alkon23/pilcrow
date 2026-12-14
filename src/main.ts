@@ -19,6 +19,7 @@ import { attachContextMenu } from "./context-menu";
 import { attachMinimap } from "./minimap";
 import { attachPreviewScroll } from "./preview-scroll";
 import { attachFolderExplorer } from "./folder-explorer";
+import { attachGit } from "./git";
 import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
@@ -32,6 +33,19 @@ const editorMenu = attachContextMenu(byId("editor-menu"));
 const tabs = byId("tabs");
 const tabMenu = attachContextMenu(byId("tab-menu"));
 tabs.addEventListener("scroll", () => tabMenu.close(true));
+const tabsBar = tabs.closest<HTMLElement>(".tabs-bar")!;
+tabsBar.addEventListener("mousedown", event => {
+  if (event.button === 1 && event.target instanceof Element && event.target.closest(".tab-item")) {
+    event.preventDefault();
+  }
+});
+tabsBar.addEventListener("auxclick", event => {
+  if (event.button !== 1 || !(event.target instanceof Element)) return;
+  const tab = event.target.closest(".tab-item");
+  if (!tab) return;
+  event.preventDefault();
+  tab.querySelector<HTMLButtonElement>(".tab-close")?.click();
+});
 const placeholder = byId("placeholder");
 const statusMessage = byId("status-message");
 const position = byId("position");
@@ -204,6 +218,8 @@ const folderExplorer = attachFolderExplorer(
     }),
   },
 );
+
+const gitPanel = attachGit(workspace, () => folderExplorer.setVisible(false), notify, showStatus);
 
 function openInFolder(path: string) {
   void workspace.run(async () => {
@@ -476,14 +492,6 @@ function renderTabs() {
       close.className = "tab-close";
       close.title = "Close File";
       close.onclick = () => void workspace.run(() => workspace.closeTab(tab));
-      item.addEventListener("mousedown", (event) => {
-        if (event.button === 1) event.preventDefault();
-      });
-      item.addEventListener("auxclick", (event) => {
-        if (event.button !== 1) return;
-        event.preventDefault();
-        void workspace.run(() => workspace.closeTab(tab));
-      });
       item.append(name, close);
       tabs.append(item);
       tabElements.set(tab, { item, name, title, close });
@@ -559,6 +567,7 @@ function updateIndentation() {
 }
 
 function render() {
+  gitPanel.changed();
   updateEditorFont();
   renderTabs();
   const active = workspace.active;
@@ -615,6 +624,7 @@ function render() {
 }
 
 function scheduleFileRefresh(paths: string[] | null) {
+  gitPanel.schedule();
   if (paths) {
     for (const path of workspace.filePaths(paths)) pendingDiskPaths.add(path);
     if (!pendingDiskPaths.size) return;
@@ -774,16 +784,19 @@ previewDivider.onkeydown = (event) => {
 };
 
 function saveActive(saveAs = false) {
+  if (gitPanel.visible) return;
   const tab = workspace.active;
   if (tab) void workspace.run(() => workspace.saveTab(tab, saveAs));
 }
 
 function closeActive() {
+  if (gitPanel.visible) return gitPanel.close();
   const tab = workspace.active;
   if (tab) void workspace.run(() => workspace.closeTab(tab));
 }
 
 function cycleTabs(direction: number, focusTab = false) {
+  if (gitPanel.cycle(direction)) return;
   if (!workspace.active || workspace.tabs.length < 2) return;
   const index = workspace.tabs.indexOf(workspace.active);
   const target = workspace.tabs[(index + direction + workspace.tabs.length) % workspace.tabs.length];
@@ -910,6 +923,7 @@ byId("open-folder").onclick = byId("add-folder").onclick = () => void workspace.
 saveButton.onclick = () => saveActive();
 saveAsButton.onclick = () => saveActive(true);
 findButton.onclick = () => {
+  gitPanel.document();
   if (csvTable.isOpen(renderedTab)) csvTable.focusSearch();
   else if (renderedTab) openSearchPanel(view);
 };
@@ -952,6 +966,7 @@ window.addEventListener("keydown", (event) => {
     closeFileMenu();
     closeAboutMenu();
   } else {
+    if (gitPanel.visible) return;
     const tableScope = csvTable.shortcutScope(event.target);
     if (tableScope) {
       if (runScopeHandlers(view, event, tableScope)) {

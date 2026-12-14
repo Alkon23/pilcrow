@@ -904,7 +904,7 @@ pub async fn trash_folder_item(
 }
 
 #[cfg(windows)]
-fn recycle(path: &Path) -> Result<(), String> {
+pub(crate) fn recycle(path: &Path) -> Result<(), String> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::{
         System::Com::{
@@ -954,7 +954,7 @@ fn recycle(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn recycle(_path: &Path) -> Result<(), String> {
+pub(crate) fn recycle(_path: &Path) -> Result<(), String> {
     Err("Moving items to the Recycle Bin is available on Windows.".into())
 }
 

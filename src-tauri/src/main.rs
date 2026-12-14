@@ -3,6 +3,7 @@
 mod file_watch;
 mod files;
 mod fonts;
+mod git;
 #[cfg(windows)]
 mod terminal;
 mod window_geometry;
@@ -129,6 +130,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            git::git_scan,
+            git::git_action,
             files::load_workspace,
             files::save_workspace,
             fonts::list_system_fonts,

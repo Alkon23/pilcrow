@@ -37,6 +37,10 @@
     </header>
     <nav class="tabs-bar" aria-label="Open documents">
       <div id="tabs" role="tablist" aria-label="Documents"></div>
+      <div id="git-tab" class="tab-item" hidden>
+        <button class="tab-name" aria-controls="git-view" type="button">Git</button>
+        <button class="tab-close" aria-label="Close Git view" type="button"></button>
+      </div>
       <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
       <button id="preview-toggle" type="button" aria-controls="preview" aria-pressed="false" hidden>Markdown Preview</button>
       <button id="csv-toggle" type="button" aria-controls="csv-pane" aria-pressed="false" hidden>Table</button>
@@ -49,7 +53,7 @@
           <button id="folders-toggle" class="icon-button" type="button" aria-controls="folders" aria-expanded="false" aria-label="Expand folder sidebar" title="Expand folder sidebar">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           </button>
-          <button class="icon-button" type="button" aria-label="Git (coming later)" title="Git (coming later)" disabled>
+          <button id="git-toggle" class="icon-button" type="button" aria-label="Git" title="Git" aria-controls="git-panel" aria-expanded="false">
             <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m12-9a7 7 0 0 1-7 7H6"/></svg>
           </button>
         </div>
@@ -74,7 +78,14 @@
         <div id="folder-menu" class="toolbar-panel context-menu" role="menu" aria-label="File and folder actions" hidden></div>
       </aside>
       <div id="folders-divider" class="pane-divider" role="separator" aria-label="Resize folder sidebar" aria-controls="folders" aria-orientation="vertical" aria-valuemin="156" aria-valuemax="420" aria-valuenow="252" tabindex="0" hidden></div>
+      <aside id="git-panel" aria-label="Git repositories" hidden>
+        <div class="folders-heading">Git<button class="icon-button" id="git-refresh" title="Refresh Git" aria-label="Refresh Git"><span aria-hidden="true">↻</span></button></div>
+        <div id="git-repos"></div>
+      </aside>
+      <div id="git-divider" class="pane-divider" role="separator" aria-label="Resize Git sidebar" aria-controls="git-panel" aria-orientation="vertical" aria-valuemin="156" aria-valuemax="420" aria-valuenow="252" tabindex="0" hidden></div>
+      <div id="git-menu" class="toolbar-panel context-menu" role="menu" aria-label="Git actions" hidden></div>
       <div id="document-area">
+        <section id="git-view" aria-label="Git" hidden></section>
         <div id="document-panes">
           <div id="editor-pane" role="tabpanel" aria-label="Editor">
             <div id="editor"></div>
@@ -140,8 +151,10 @@
         </section>
       </div>
     </main>
+    <dialog id="git-dialog" aria-labelledby="git-title"></dialog>
     <footer class="status">
       <div id="status-message" role="status" title=""></div>
+      <span id="git-status"></span>
       <span id="position"></span>
       <span id="editor-font-size-status" title="Editor font size"></span>
       <button id="language" type="button" aria-haspopup="dialog" aria-controls="language-dialog" disabled>Language</button>

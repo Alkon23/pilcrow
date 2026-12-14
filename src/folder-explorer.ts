@@ -38,20 +38,8 @@ function entryLabel(entry: FolderEntry) {
   return [icon(entry.folder ? "folder" : "file"), name];
 }
 
-export function attachFolderExplorer(
-  pane: HTMLElement,
-  divider: HTMLElement,
-  panelBar: HTMLElement,
-  toggle: HTMLButtonElement,
-  tree: HTMLElement,
-  actions: Actions,
-) {
-  const roots = new Map<string, { group: HTMLElement; details: HTMLDetailsElement; load(): void }>();
+export function attachSidebar(pane: HTMLElement, divider: HTMLElement, panelBar: HTMLElement) {
   const workspace = pane.parentElement!;
-  const menu = attachContextMenu(pane.querySelector<HTMLElement>("#folder-menu")!);
-  const directories = new WeakMap<HTMLDetailsElement, Directory>();
-  let folders: readonly string[] | undefined;
-  let activeFile: string | null = null;
   let preferredWidth = 252;
   let drag: { pointerId: number; offset: number } | undefined;
 
@@ -65,19 +53,6 @@ export function attachFolderExplorer(
     divider.setAttribute("aria-valuenow", String(Math.round(width)));
   }
 
-  function setVisible(visible: boolean) {
-    if (!visible) menu.close(false);
-    pane.hidden = divider.hidden = !visible;
-    toggle.setAttribute("aria-expanded", String(visible));
-    toggle.title = visible ? "Collapse folder sidebar" : "Expand folder sidebar";
-    toggle.setAttribute("aria-label", toggle.title);
-    if (visible) {
-      resize();
-      for (const root of roots.values()) root.load();
-    }
-  }
-
-  toggle.onclick = () => setVisible(pane.hidden);
   new ResizeObserver(() => resize()).observe(workspace);
   divider.onpointerdown = (event) => {
     if (event.button !== 0 || drag) return;
@@ -97,6 +72,38 @@ export function attachFolderExplorer(
     resize(pane.clientWidth + (event.key === "ArrowLeft" ? -12 : 12), true);
   };
 
+  return (visible: boolean) => {
+    pane.hidden = divider.hidden = !visible;
+    if (visible) resize();
+  };
+}
+
+export function attachFolderExplorer(
+  pane: HTMLElement,
+  divider: HTMLElement,
+  panelBar: HTMLElement,
+  toggle: HTMLButtonElement,
+  tree: HTMLElement,
+  actions: Actions,
+) {
+  const roots = new Map<string, { group: HTMLElement; details: HTMLDetailsElement; load(): void }>();
+  const menu = attachContextMenu(pane.querySelector<HTMLElement>("#folder-menu")!);
+  const directories = new WeakMap<HTMLDetailsElement, Directory>();
+  let folders: readonly string[] | undefined;
+  let activeFile: string | null = null;
+  const show = attachSidebar(pane, divider, panelBar);
+  function setVisible(visible: boolean) {
+    if (!visible) menu.close(false);
+    show(visible);
+    toggle.setAttribute("aria-expanded", String(visible));
+    toggle.title = visible ? "Collapse folder sidebar" : "Expand folder sidebar";
+    toggle.setAttribute("aria-label", toggle.title);
+    if (visible) {
+      pane.dispatchEvent(new Event("sidebar-open"));
+      for (const root of roots.values()) root.load();
+    }
+  }
+  toggle.onclick = () => setVisible(pane.hidden);
   pane.addEventListener("contextmenu", (event) => event.preventDefault());
   tree.addEventListener("scroll", () => menu.close(true));
 
@@ -248,6 +255,7 @@ export function attachFolderExplorer(
   }
 
   return {
+    setVisible,
     async refresh(path: string, expandPath?: string) {
       const key = pathKey(path);
       const expandKey = expandPath === undefined ? undefined : pathKey(expandPath);

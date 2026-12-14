@@ -61,6 +61,10 @@ export function attachContextMenu(menu: HTMLElement) {
       const { left, bottom } = row.getBoundingClientRect();
       open(event, left, bottom);
     });
+    return (event: MouseEvent) => {
+      const { left, bottom } = row.getBoundingClientRect();
+      open(event, left, bottom);
+    };
   }
 
   return { bind, close };
