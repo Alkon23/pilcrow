@@ -206,7 +206,12 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   font-size: 12px;
 }
 .folders-heading button { min-height: 28px; }
-#folder-tree { overflow: auto; padding: 4px; }
+#folder-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px;
+}
 .context-menu { position: fixed; inset: auto; }
 .context-menu:focus { outline: none; }
 .context-menu button {
@@ -219,7 +224,10 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .context-menu button:focus-visible { outline-offset: -2px; }
 #folder-tree:not(.is-empty) .folders-empty { display: none; }
 .folders-empty { margin: 8px; color: var(--muted); }
-.folder-root { position: relative; }
+.folder-root {
+  position: relative;
+  min-width: max-content;
+}
 #folder-tree :is(summary, .folder-file) {
   display: flex;
   align-items: center;
@@ -252,7 +260,7 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #folder-tree .folder-file:focus { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 #folder-tree :focus-visible { outline-offset: -2px; }
 #folder-tree svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.35; }
-.folder-entry-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.folder-entry-name { white-space: nowrap; }
 .folder-contents { padding-left: 5px; margin-left: 12px; border-left: 1px solid var(--divider); }
 .folder-remove {
   position: absolute;

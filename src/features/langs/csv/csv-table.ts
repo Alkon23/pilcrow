@@ -1,6 +1,6 @@
 import type { Text } from "@codemirror/state";
 import { editCsvCell, editCsvRows, parseCsv, type CsvChange, type CsvOptions, type CsvRowAction } from "./csv";
-import type { Tab } from "./workspace";
+import type { Tab } from "../../workspace/workspace";
 
 type TableState = {
   options: CsvOptions;

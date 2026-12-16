@@ -1,4 +1,4 @@
-import type { attachContextMenu } from "./context-menu";
+import type { attachContextMenu } from "../../shared/context-menu";
 import { git, type Repository } from "./git-data";
 import { drawGraph, parseLog, type Commit } from "./git-graph";
 import { branchName, button, confirmAction, heading, node, type MenuItems, type Run } from "./git-ui";

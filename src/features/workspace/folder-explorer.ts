@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { attachContextMenu } from "./context-menu";
+import { attachContextMenu } from "../../shared/context-menu";
 import { displayPath, pathKey } from "./workspace";
 
 type FolderEntry = { name: string; path: string; folder: boolean };

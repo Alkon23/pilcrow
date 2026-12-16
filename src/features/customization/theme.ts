@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { record } from "./workspace";
+import { record } from "../workspace/workspace";
 
 type Mode = "light" | "dark";
 const colors = {

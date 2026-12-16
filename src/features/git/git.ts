@@ -1,11 +1,11 @@
-import { attachContextMenu } from "./context-menu";
-import { attachSidebar } from "./folder-explorer";
+import { attachContextMenu } from "../../shared/context-menu";
+import { attachSidebar } from "../workspace/folder-explorer";
 import { git, scan, type Change, type Repository, type ReviewFile } from "./git-data";
 import { finishReview, readReview, reviewView } from "./git-review";
 import { branches, button, confirmAction, fileButton, group, heading, node, operationMessages, repositoryMenu, row, type BindMenu, type MenuItems, type Run } from "./git-ui";
 import { historyView, newHistory } from "./git-history";
 import { attachChangeSelection } from "./git-selection";
-import { hasChanges, pathKey, type Workspace } from "./workspace";
+import { hasChanges, pathKey, type Workspace } from "../workspace/workspace";
 import "./git.css";
 
 type Page = { root: string } & (
