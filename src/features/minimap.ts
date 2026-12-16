@@ -127,6 +127,16 @@ export function attachMinimap(view: EditorView, panel: HTMLElement, highlight: H
 
   scroller.addEventListener("scroll", refresh, { passive: true });
   new ResizeObserver(refresh).observe(panel);
+  panel.addEventListener("wheel", (event) => {
+    const { deltaMode, deltaY } = event;
+    if (event.ctrlKey || !deltaY) return;
+    event.preventDefault();
+
+    let pixels = deltaY;
+    if (deltaMode === WheelEvent.DOM_DELTA_LINE) pixels *= view.defaultLineHeight;
+    if (deltaMode === WheelEvent.DOM_DELTA_PAGE) pixels *= scroller.clientHeight;
+    scroller.scrollTop += pixels;
+  }, { passive: false });
   panel.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || drag) return;
     const { doc } = view.state;
