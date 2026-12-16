@@ -12,9 +12,9 @@ Open a `.md` file and select **Markdown Preview** to see how headings, lists, qu
 
 ![Pilcrow showing Markdown source on the left and the rendered Field notes document on the right.](docs/screenshots/markdown-preview.png)
 
-### JavaScript syntax highlighting
+### Syntax highlighting
 
-Open a `.js` file to highlight keywords, strings, and comments automatically. The language selector defaults to **Auto** and remembers per-tab overrides. Change window and syntax colors under **Settings → Edit theme**.
+Open a supported file to highlight keywords, strings, and comments automatically. The language selector defaults to **Auto** and remembers per-tab overrides. Change window and syntax colors under **Settings → Edit theme**.
 
 ![Pilcrow showing a JavaScript file with syntax highlighting, line numbers, tabs, and the folder sidebar.](docs/screenshots/javascript-highlighting.png)
 
