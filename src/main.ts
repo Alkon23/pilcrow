@@ -2,6 +2,7 @@ import { Compartment, countColumn, EditorSelection, EditorState, findColumn, typ
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, runScopeHandlers, type Command, type MouseSelectionStyle } from "@codemirror/view";
 import { history, indentMore, isolateHistory, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
+import { autocompletion, closeCompletion, completeAnyWord, type CompletionContext } from "@codemirror/autocomplete";
 import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { getVersion } from "@tauri-apps/api/app";
@@ -78,6 +79,27 @@ const languageMode = new Compartment();
 const indentationMode = new Compartment();
 const shortcutMode = new Compartment();
 const wrappingMode = new Compartment();
+const completionMode = new Compartment();
+const completionExtensions = [
+  autocompletion({ defaultKeymap: false }),
+  EditorState.languageData.of(() => [{
+    // Keep language suggestions available without scanning large documents for words.
+    autocomplete: (context: CompletionContext) =>
+      context.state.doc.length <= 1_000_000 ? completeAnyWord(context) : null,
+  }]),
+  EditorView.updateListener.of(({ view, state, transactions }) => {
+    if (!transactions.some((transaction) => transaction.docChanged && transaction.isUserEvent("delete"))) return;
+    const cursor = state.selection.main.head;
+    const word = state.wordAt(cursor);
+    if (word && word.from < cursor) return;
+
+    // CodeMirror can keep results for an empty prefix. Close after the current view update.
+    queueMicrotask(() => {
+      if (view.state === state) closeCompletion(view);
+    });
+  }),
+];
+const noCompletion: Extension = [];
 const highlight = HighlightStyle.define([
   { tag: tags.operator, color: "var(--operator)" },
   { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--keyword)" },
@@ -355,6 +377,7 @@ function makeState(text: string): EditorState {
       history(),
       shortcutMode.of(editorBindings),
       wrappingMode.of(workspace.config.lineWrapping ? EditorView.lineWrapping : []),
+      completionMode.of(workspace.config.autocomplete ? completionExtensions : noCompletion),
       syntaxHighlighting(highlight),
       indentationMode.of(indentUnit.of("  ")),
       languageMode.of([]),
@@ -583,6 +606,7 @@ function render() {
   if (switched || (next?.state && next.state !== view.state)) {
     editorMenu.close(false);
     if (renderedTab) {
+      if (switched && renderedTab.state === view.state) closeCompletion(view);
       scrollPositions.set(renderedTab, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
     }
     renderedTab = next;
@@ -612,6 +636,10 @@ function render() {
   if (shortcutMode.get(view.state) !== editorBindings) view.dispatch({ effects: shortcutMode.reconfigure(editorBindings) });
   if (next && view.lineWrapping !== workspace.config.lineWrapping) {
     view.dispatch({ effects: wrappingMode.reconfigure(workspace.config.lineWrapping ? EditorView.lineWrapping : []) });
+  }
+  const completion = workspace.config.autocomplete ? completionExtensions : noCompletion;
+  if (next && completionMode.get(view.state) !== completion) {
+    view.dispatch({ effects: completionMode.reconfigure(completion) });
   }
   csvTable.render(active, next?.state?.doc);
   minimap.setVisible(Boolean(next) && !showTable && workspace.config.showMinimap);
@@ -1020,6 +1048,7 @@ byId("settings").onclick = () => {
   byId<HTMLInputElement>("auto-save").checked = workspace.config.autoSave;
   byId<HTMLInputElement>("line-wrapping").checked = workspace.config.lineWrapping;
   byId<HTMLInputElement>("show-minimap").checked = workspace.config.showMinimap;
+  byId<HTMLInputElement>("autocomplete").checked = workspace.config.autocomplete;
   setEditorFontOptions([], workspace.config.editorFontFamily);
   editorFontFamilySelect.hidden = false;
   editorFontCustomInput.hidden = true;
@@ -1047,6 +1076,7 @@ settingsForm.onsubmit = (event) => {
         autoSave: byId<HTMLInputElement>("auto-save").checked,
         lineWrapping: byId<HTMLInputElement>("line-wrapping").checked,
         showMinimap: byId<HTMLInputElement>("show-minimap").checked,
+        autocomplete: byId<HTMLInputElement>("autocomplete").checked,
         editorFontFamily: editorFontFamilySelect.hidden ? editorFontCustomInput.value.trim() : editorFontFamilySelect.value,
         editorFontSize: editorFontSizeInput.valueAsNumber,
         draftFolder: byId<HTMLInputElement>("draft-folder").value.trim(),

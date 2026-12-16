@@ -25,6 +25,7 @@ export type Config = {
   draftFolder: string;
   lineWrapping: boolean;
   showMinimap: boolean;
+  autocomplete: boolean;
   editorFontFamily: string;
   editorFontSize: number;
   indentationByLanguage: Record<string, unknown>;
@@ -56,7 +57,7 @@ type Hooks = {
 const defaultFormat: TextFormat = { encoding: "utf8", lineEnding: "lf" };
 const defaultConfig: Config = {
   version: 1, autoUpdate: true, autoSave: false, draftFolder: "drafts", indentationByLanguage: {}, lineWrapping: false,
-  showMinimap: false, editorFontFamily: "", editorFontSize: 14,
+  showMinimap: false, autocomplete: true, editorFontFamily: "", editorFontSize: 14,
 };
 const validId = /^[a-f\d-]{36}$/i;
 const pathName = (path: string) => path.split(/[\\/]/).at(-1) || path;
@@ -92,6 +93,7 @@ function readConfig(value: unknown): Config {
     autoUpdate: config.autoUpdate !== false,
     lineWrapping: config.lineWrapping === true,
     showMinimap: config.showMinimap === true,
+    autocomplete: typeof config.autocomplete === "boolean" ? config.autocomplete : defaultConfig.autocomplete,
     editorFontFamily: typeof config.editorFontFamily === "string" ? config.editorFontFamily.trim() : "",
     editorFontSize: typeof config.editorFontSize === "number" && Number.isInteger(config.editorFontSize)
       && config.editorFontSize >= editorFontSizeLimits.min && config.editorFontSize <= editorFontSizeLimits.max

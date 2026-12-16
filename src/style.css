@@ -292,6 +292,13 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #editor .cm-editor .cm-selectionBackground, #editor .cm-content ::selection { background: var(--selection); }
 #editor .cm-cursor { border-left-color: var(--text); }
 #editor .cm-panels { background: var(--canvas); color: var(--text); border-color: var(--divider); }
+#editor .cm-tooltip:is(.cm-tooltip-autocomplete, .cm-completionInfo) {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--control-border);
+}
+#editor .cm-tooltip-autocomplete li[aria-selected="true"] { background: var(--accent-fill); color: var(--on-accent); }
+#editor .cm-completionMatchedText { font-weight: 600; }
 #editor .cm-textfield, #editor .cm-button { background: var(--control); color: var(--text); border-color: var(--control-border); }
 #editor .cm-panel.cm-search {
   padding: 4px 44px 4px 8px;

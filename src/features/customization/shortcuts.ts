@@ -1,3 +1,4 @@
+import { acceptCompletion, closeCompletion, moveCompletionSelection, startCompletion } from "@codemirror/autocomplete";
 import * as commands from "@codemirror/commands";
 import * as search from "@codemirror/search";
 import type { Command, KeyBinding } from "@codemirror/view";
@@ -16,6 +17,15 @@ const standardKeys = [
   "Enter", "Delete", "Backspace", "Insert", "Space", "Tab", "Escape",
 ];
 const modifiers = ["Ctrl", "Alt", "Shift", "Meta"];
+const completionActions = [
+  { id: "startCompletion", key: "Ctrl+Space", run: startCompletion },
+  { id: "acceptCompletion", key: "Enter", run: acceptCompletion },
+  { id: "closeCompletion", key: "Escape", run: closeCompletion },
+  { id: "nextCompletion", key: "ArrowDown", run: moveCompletionSelection(true) },
+  { id: "previousCompletion", key: "ArrowUp", run: moveCompletionSelection(false) },
+  { id: "nextCompletionPage", key: "PageDown", run: moveCompletionSelection(true, "page") },
+  { id: "previousCompletionPage", key: "PageUp", run: moveCompletionSelection(false, "page") },
+] satisfies { id: string; key: string; run: Command }[];
 const editorKeys: Partial<Record<string, string>> = {
   copyLineDown: "Ctrl+D",
   copyLineUp: "Ctrl+Shift+D",
@@ -35,6 +45,7 @@ const actionLabels: Record<string, string> = {
   selectNextOccurrence: "Select next occurrence", copyLineDown: "Duplicate lines below",
   findInputNext: "Find next from the Find field", findInputPrevious: "Find previous from the Find field",
   replaceInputNext: "Replace from the Replace field",
+  startCompletion: "Show completions", closeCompletion: "Dismiss completions",
 };
 
 function normalize(key: string): string {
@@ -93,6 +104,8 @@ function createActions(app: AppActions): Action[] {
   }
   add("tabLeft", { key: "ArrowLeft", run: app.tabLeft, scope: "tabs" });
   add("tabRight", { key: "ArrowRight", run: app.tabRight, scope: "tabs" });
+  // Give the completion commands first chance at shared keys while the popup is open.
+  for (const { id, key, run } of completionActions) add(id, { key, run, scope: "editor" });
   add("insertIndentation", { key: "Tab", run: app.insertIndentation, scope: "editor", preventDefault: true });
   add("reindentDocument", { key: "Ctrl+Alt+L", run: app.reindentDocument, scope: "editor", preventDefault: true });
   add("indentLess", { key: "Shift+Tab", run: commands.indentLess, scope: "editor", preventDefault: true });
@@ -212,7 +225,8 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
         // A new default can overlap a shortcut the user could already save.
         // Keep their shortcut and leave the default unassigned until they reset or remap it.
         for (const action of actions) {
-          if (!editorKeys[action.id] || bindings[action.id]) continue;
+          if (bindings[action.id] || (!editorKeys[action.id] &&
+              !completionActions.some(({ id }) => id === action.id))) continue;
           if (action.bindings.some((binding) => custom.some((entry) =>
             entry.key === binding.key && scopesOverlap(entry.scope, binding.scope),
           ))) bindings[action.id] = [];
