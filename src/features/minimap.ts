@@ -6,6 +6,18 @@ import { highlightTree, type Highlighter } from "@lezer/highlight";
 const rowHeight = 3;
 const characterWidth = 0.8;
 const inset = 4;
+const labelHeight = 12;
+
+function sectionComments(doc: Text) {
+  const comments = new Map<number, string>();
+  let line = 0;
+  for (const text of doc.iterLines()) {
+    const label = /^\s*\/\/\s*MARK:(.*)$/.exec(text)?.[1].trim();
+    if (label) comments.set(line, label);
+    line++;
+  }
+  return comments;
+}
 
 function documentOutline(doc: Text, tree: ReturnType<typeof syntaxTree>, highlight: Highlighter, width: number, height: number) {
   const rows = Math.min(doc.lines, height);
@@ -56,11 +68,14 @@ function documentOutline(doc: Text, tree: ReturnType<typeof syntaxTree>, highlig
 export function attachMinimap(view: EditorView, panel: HTMLElement, highlight: Highlighter) {
   const outline = panel.querySelector(".minimap-text")!;
   const viewport = panel.querySelector(".minimap-viewport")!;
+  const labels = panel.querySelector(".minimap-labels")!;
   const scroller = view.scrollDOM;
   let drawnDoc: Text | undefined;
   let drawnTree: ReturnType<typeof syntaxTree> | undefined;
   let drawnWidth = 0;
   let drawnHeight = 0;
+  let drawnPanelHeight = 0;
+  let comments = new Map<number, string>();
   let frame: number | undefined;
   let drag: { pointerId: number; doc: Text; grabOffset: number } | undefined;
 
@@ -79,8 +94,30 @@ export function attachMinimap(view: EditorView, panel: HTMLElement, highlight: H
     const { doc } = view.state;
     const tree = syntaxTree(view.state);
     const width = panel.clientWidth;
-    const height = Math.min(panel.clientHeight, doc.lines * rowHeight);
+    const panelHeight = panel.clientHeight;
+    const height = Math.min(panelHeight, doc.lines * rowHeight);
     if (!width || !height) return;
+
+    // The outline samples rows, so find section comments independently.
+    if (drawnDoc !== doc) comments = sectionComments(doc);
+    if (drawnDoc !== doc || drawnHeight !== height || drawnPanelHeight !== panelHeight) {
+      const fragment = document.createDocumentFragment();
+      let nextFreeTop = 0;
+      for (const [line, text] of comments) {
+        const center = (line + 0.5) / doc.lines * height;
+        const top = Math.max(0, Math.min(center - labelHeight / 2, panelHeight - labelHeight));
+        if (top < nextFreeTop) continue;
+        const label = document.createElement("div");
+        label.className = "minimap-label";
+        label.style.top = `${top}px`;
+        label.style.lineHeight = `${labelHeight}px`;
+        label.textContent = text;
+        fragment.append(label);
+        nextFreeTop = top + labelHeight;
+      }
+      labels.replaceChildren(fragment);
+      drawnPanelHeight = panelHeight;
+    }
 
     if (drawnDoc !== doc || drawnTree !== tree || drawnWidth !== width || drawnHeight !== height) {
       const paths = [];
