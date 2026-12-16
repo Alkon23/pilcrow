@@ -231,7 +231,6 @@ export function attachFolderExplorer(
     group.className = "folder-root";
     const name = displayPath(path).split(/[\\/]/).filter(Boolean).at(-1) ?? displayPath(path);
     const root = branch({ path, name, folder: true }, path);
-    root.details.open = true;
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "folder-remove";
@@ -242,13 +241,11 @@ export function attachFolderExplorer(
     group.append(root.details, remove);
     tree.append(group);
     roots.set(path, { group, ...root });
-    root.load();
   }
 
   function reveal(path: string) {
     const root = roots.get(path);
     if (!root) return;
-    root.details.open = true;
     setVisible(true);
     root.group.scrollIntoView({ block: "nearest" });
     return root;
