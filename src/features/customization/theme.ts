@@ -23,6 +23,10 @@ const colors = {
   keyword: ["Keyword", "#724494", "#dab8ff"],
   string: ["String", "#287044", "#aaddaa"],
   number: ["Number", "#a04425", "#f5b081"],
+  variable: ["Variable", "#7e3861", "#f0ede6"],
+  function: ["Function", "#27538a", "#a9c7ff"],
+  builtin: ["Built-in", "#176454", "#7cddc4"],
+  operator: ["Operator", "#63562d", "#d8c49d"],
   property: ["Property", "#215e82", "#9ed4ef"],
   type: ["Type", "#765314", "#f1cf82"],
   comment: ["Comment", "#6f6b61", "#adadaa"],
@@ -46,14 +50,16 @@ function readPalette(value: unknown): Palette {
   return palette;
 }
 
-function defaultColor(name: Color, mode: Mode) {
-  return colors[name][mode === "light" ? 1 : 2];
+function paletteColor(palette: Palette, name: Color, mode: Mode) {
+  // Functions previously shared the Property color.
+  const previousColor = name === "function" ? palette.property : undefined;
+  return palette[name] ?? previousColor ?? colors[name][mode === "light" ? 1 : 2];
 }
 
 function apply(theme: ThemeFile, mode: Mode): void {
   const root = document.documentElement;
   root.dataset.theme = mode;
-  for (const name of colorNames) root.style.setProperty(`--${name}`, theme[mode][name] ?? defaultColor(name, mode));
+  for (const name of colorNames) root.style.setProperty(`--${name}`, paletteColor(theme[mode], name, mode));
 }
 
 export function attachThemeEditor() {
@@ -75,7 +81,7 @@ export function attachThemeEditor() {
       label.append(colors[name][0]);
       const input = document.createElement("input");
       input.type = "color";
-      input.value = working[currentMode][name] ?? defaultColor(name, currentMode);
+      input.value = paletteColor(working[currentMode], name, currentMode);
       input.addEventListener("input", () => {
         working[currentMode][name] = input.value;
         apply(working, currentMode);

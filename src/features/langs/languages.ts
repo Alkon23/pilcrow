@@ -54,11 +54,14 @@ function catalogId(description: LanguageDescription): LanguageId {
 for (const description of catalog) {
   const id = catalogId(description);
   const existing = languages.get(id);
+  const load = id === "catalog:powershell"
+    ? async () => (await import("./powershell")).powershell
+    : () => description.load();
   languages.set(id, {
     name: existing?.name ?? description.name,
     extensions: [...new Set([...(existing?.extensions ?? []), ...description.extensions])],
     aliases: [...new Set([...(existing?.aliases ?? []), description.name, ...description.alias])],
-    load: existing?.load ?? (() => description.load()),
+    load: existing?.load ?? load,
   });
 }
 

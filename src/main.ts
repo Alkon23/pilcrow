@@ -79,10 +79,14 @@ const indentationMode = new Compartment();
 const shortcutMode = new Compartment();
 const wrappingMode = new Compartment();
 const highlight = HighlightStyle.define([
+  { tag: tags.operator, color: "var(--operator)" },
   { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: "var(--keyword)" },
   { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--string)" },
   { tag: [tags.number, tags.bool, tags.null], color: "var(--number)" },
-  { tag: [tags.propertyName, tags.attributeName, tags.function(tags.variableName)], color: "var(--property)" },
+  { tag: tags.variableName, color: "var(--variable)" },
+  { tag: tags.standard(tags.variableName), color: "var(--builtin)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--property)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--function)" },
   { tag: [tags.typeName, tags.className, tags.namespace, tags.labelName], color: "var(--type)" },
   { tag: [tags.comment, tags.meta], color: "var(--comment)" },
   { tag: tags.heading, color: "var(--keyword)", fontWeight: "bold" },
