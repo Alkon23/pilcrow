@@ -1,0 +1,70 @@
+.git-stripe.added, .git-selected.added { --change: #37a36b; }
+.git-stripe.modified, .git-selected.modified { --change: #4988dc; }
+.git-stripe.deleted, .git-selected.deleted { --change: #df5656; }
+#editor .git-gutter { width: 10px; }
+.git-stripes { display: flex; height: 100%; width: 10px; cursor: pointer; }
+.git-stripe { flex: 1; position: relative; }
+.git-stripe::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--change);
+}
+.git-stripe.staged::before { background: var(--change); }
+.git-stripes .joins-above::before { border-top: 0; top: -1px; }
+.git-stripes .joins-below::before { border-bottom: 0; }
+.git-stripes .git-stripe:hover::before { filter: brightness(1.2); }
+.git-stripes .git-stripe:only-child:not(.deleted)::before { margin-left: 1px; }
+.git-stripes .git-stripe.staged:only-child:not(.deleted)::before { margin-left: 6px; }
+.git-stripes .deleted::before {
+  inset: -4px 0 auto;
+  width: 100%;
+  height: 9px;
+  background: var(--change);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.git-stripes .deleted:not(.staged)::before {
+  clip-path: polygon(0 0, 100% 50%, 0 100%, 0 0, 15% 23%, 15% 77%, 69% 50%, 15% 23%);
+}
+.git-stripes .deleted.at-end::before { top: auto; bottom: -4px; }
+.minimap-git { position: absolute; inset: 0; pointer-events: none; }
+.minimap-git .git-stripe { position: absolute; left: 0; width: 4px; }
+.minimap-git .staged { left: 5px; }
+#editor .git-selected { background: color-mix(in srgb, var(--change) 17%, var(--surface)); }
+#editor .line-diff {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--strong-edge);
+  box-shadow: 0 5px 16px #0003;
+  max-width: min(80vw, 840px);
+  border-radius: 4px;
+  overflow: hidden;
+  user-select: text;
+}
+.line-diff > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 4px 12px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--divider);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.line-diff button:first-of-type { margin-left: auto; }
+.line-diff button { padding: 2px 6px; min-width: 24px; }
+.line-diff > div:last-child { max-height: 36vh; overflow: auto; }
+.line-diff pre {
+  margin: 0;
+  padding: 6px 12px;
+  min-width: 100%;
+  width: max-content;
+  font: var(--editor-font-size, 14px)/1.55 var(--editor-font-family, var(--code-font));
+  background: color-mix(in srgb, var(--side) 9%, var(--surface));
+}
+.line-diff .removed { --side: #df5656; }
+.line-diff .inserted { --side: #37a36b; }
+.line-diff .changed-word { background: color-mix(in srgb, var(--side) 24%, transparent); }

@@ -7,6 +7,7 @@ import { historyView, newHistory } from "./git-history";
 import { attachChangeSelection } from "./git-selection";
 import { hasChanges, pathKey, type Workspace } from "../workspace/workspace";
 import "./git.css";
+import type { LineChange } from "./line-diff";
 
 type Page = { root: string } & (
   | { kind: "diff"; change: Change }
@@ -15,7 +16,7 @@ type Page = { root: string } & (
 );
 
 export function attachGit(workspace: Workspace, hideFolders: () => void, notify: (message: string, error?: boolean) => void,
-  showStatus: (message: string) => () => void) {
+  showStatus: (message: string) => () => void, refreshMarkers: () => void) {
   const el = (id: string) => document.getElementById(id)!;
   const panel = el("git-panel"), toggle = el("git-toggle"), tree = el("git-repos");
   const view = el("git-view"), tab = el("git-tab"), tabName = tab.querySelector<HTMLButtonElement>(".tab-name")!;
@@ -79,6 +80,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
   el("folders").addEventListener("sidebar-open", () => show(false));
   refreshButton.onclick = async () => {
     if (busy) return;
+    refreshMarkers();
     window.clearTimeout(timer);
     window.clearTimeout(spinTimer);
     const started = performance.now();
@@ -187,6 +189,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
         try {
           await refresh(false, { root: repo.root, kind });
           await workspace.refreshFiles(null);
+          refreshMarkers();
         } finally {
           busy = false;
           refreshButton.disabled = false;
@@ -457,6 +460,32 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
 
   let active = workspace.active;
   return {
+    async toggleLineStage(change: LineChange) {
+      const tab = workspace.active;
+      const backing = tab?.entry.backing;
+      if (!tab || backing?.kind !== "file") return;
+      if (busy) return notify("Wait for the current Git operation to finish.", true);
+      const file = backing.path;
+      const { staged, indexLine, before, after } = change;
+      busy = true;
+      generation++;
+      try {
+        await workspace.run(async () => {
+          if (!staged && hasChanges(tab)) throw new Error("Save this file before staging the change.");
+          const [repo] = await scan([], [file]);
+          const entry = repo?.changes.find(c => c.staged === staged && pathKey(`${repo.root}/${c.path}`) === pathKey(file));
+          if (!entry) throw new Error("Git changes have shifted. Reopen the change and try again.");
+          await git(repo.root, "lineHunk", {
+            path: entry.path, staged, untracked: entry.code === "?", start: indexLine, before, after,
+          });
+          notify(staged ? "Change unstaged" : "Change staged");
+        });
+      } finally {
+        busy = false;
+        refreshMarkers();
+        schedule();
+      }
+    },
     get visible() { return !view.hidden; },
     close,
     document: () => display(false),

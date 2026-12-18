@@ -107,6 +107,16 @@ impl Repo {
     }
 
     fn diff(&self, path: &str, staged: bool, untracked: bool) -> GitResult<String> {
+        self.diff_context(path, staged, untracked, "-U3")
+    }
+
+    fn diff_context(
+        &self,
+        path: &str,
+        staged: bool,
+        untracked: bool,
+        context: &str,
+    ) -> GitResult<String> {
         let mut args = vec![
             "diff",
             "--no-ext-diff",
@@ -114,7 +124,8 @@ impl Repo {
             "--no-renames",
             "--src-prefix=a/",
             "--dst-prefix=b/",
-            "-U3",
+            context,
+            "--inter-hunk-context=0",
         ];
         if staged {
             args.push("--cached");
@@ -222,6 +233,22 @@ impl Repo {
                 staged,
                 untracked,
             } => self.diff(filename(&path)?, staged, untracked),
+            LineHunk {
+                path,
+                staged,
+                untracked,
+                start,
+                before,
+                after,
+            } => {
+                let diff = self.diff_context(filename(&path)?, staged, untracked, "-U0")?;
+                let patch = line_patch(&diff, staged, start, &before, &after)?;
+                let mut args = vec!["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn"];
+                if staged {
+                    args.push("-R");
+                }
+                self.run(&args, Some(&patch))
+            }
             Hunk {
                 path,
                 staged,
@@ -478,6 +505,79 @@ fn commit_id(value: &str) -> GitResult<&str> {
     Ok(value)
 }
 
+// Match both sides against a fresh Git diff. Never apply patch bytes from the UI.
+fn line_patch(
+    diff: &str,
+    staged: bool,
+    start: usize,
+    before: &str,
+    after: &str,
+) -> GitResult<String> {
+    let stale = "Git diff changed or the lines no longer match. Refresh or use the Git panel.";
+    let mut parts = diff.split("\n@@ ");
+    let header = parts.next().ok_or(stale)?;
+    if header.contains("\nold mode ") || diff.contains("\ndiff --git ") {
+        return Err("Use the Git panel for changes to file modes.".into());
+    }
+    let removed = before.split_inclusive('\n').count();
+    let added = after.split_inclusive('\n').count();
+    let range = |count: usize| format!("{},{count}", start.saturating_add(usize::from(count > 0)));
+    let source = if staged { added } else { removed };
+    for part in parts {
+        let (coords, body) = part.split_once('\n').ok_or(stale)?;
+        let side = coords
+            .split_whitespace()
+            .nth(usize::from(staged))
+            .ok_or(stale)?;
+        let position = side.get(1..).ok_or(stale)?;
+        let position = if position.contains(',') {
+            position.to_owned()
+        } else {
+            format!("{position},1")
+        };
+        if position != range(source) {
+            continue;
+        }
+        // Splitting at the next @@ consumes the last line's terminator.
+        let body = if body.ends_with('\n') {
+            body.to_owned()
+        } else {
+            format!("{body}\n")
+        };
+        let mut old = String::new();
+        let mut new = String::new();
+        let mut last_added = false;
+        for line in body.split_inclusive('\n') {
+            if line.starts_with("\\ No newline") {
+                if last_added {
+                    new.pop();
+                } else {
+                    old.pop();
+                }
+                continue;
+            }
+            last_added = line.starts_with('+');
+            if last_added {
+                new.push_str(&line[1..]);
+            } else if let Some(text) = line.strip_prefix('-') {
+                old.push_str(text);
+            } else {
+                return Err(stale.into());
+            }
+        }
+        if old.replace("\r\n", "\n") == before && new.replace("\r\n", "\n") == after {
+            // Earlier insertions/deletions aren't part of this patch. Align both
+            // sides with the index, especially for a pure insertion with no context.
+            return Ok(format!(
+                "{header}\n@@ -{} +{} @@\n{body}",
+                range(removed),
+                range(added)
+            ));
+        }
+    }
+    Err(stale.into())
+}
+
 fn single_hunk(diff: &str, index: usize) -> GitResult<String> {
     let mut parts = diff.split("\n@@ ");
     let header = parts.next().unwrap();
@@ -498,6 +598,14 @@ pub struct FileChange {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Action {
+    LineHunk {
+        path: String,
+        staged: bool,
+        untracked: bool,
+        start: usize,
+        before: String,
+        after: String,
+    },
     Diff {
         path: String,
         staged: bool,
@@ -587,6 +695,69 @@ pub async fn git_action(root: PathBuf, action: Action) -> GitResult<String> {
         .map_err(|e| e.to_string())?
 }
 
+// Resolve both revisions relative to the file, independently of the Git sidebar.
+fn line_bases(file: &Path) -> Option<[String; 2]> {
+    let repo = Repo(file.parent()?.to_owned());
+    let name = file.file_name()?.to_str()?;
+    if name.contains(['\r', '\n']) {
+        return None;
+    }
+    let queries = format!("HEAD:./{name}\n:./{name}\n");
+    let info = repo
+        .run(&["cat-file", "--batch-check"], Some(&queries))
+        .ok()?;
+    let mut lines = info.lines();
+    let mut blob = || {
+        let line = lines.next()?;
+        if line.ends_with(" missing") {
+            return Some(None);
+        }
+        let mut fields = line.split_whitespace();
+        let id = fields.next()?;
+        if fields.next()? != "blob" || fields.next()?.parse::<usize>().ok()? > 2_000_000 {
+            return None;
+        }
+        Some(Some(id))
+    };
+    let head = blob()?;
+    let index = blob()?;
+    if index.is_none() {
+        if !repo.git(&["ls-files", "-u", "--", name]).ok()?.is_empty() {
+            return None;
+        }
+        if head.is_none()
+            && repo
+                .git(&["ls-files", "--others", "--exclude-standard", "--", name])
+                .ok()?
+                .is_empty()
+        {
+            return None;
+        }
+    }
+    let read = |id: Option<&str>| {
+        let Some(id) = id else {
+            return Some(String::new());
+        };
+        let text = repo.git(&["cat-file", "blob", id]).ok()?;
+        (!text.contains('\0')).then(|| text.replace("\r\n", "\n"))
+    };
+    let original = read(head)?;
+    let staged = if head == index {
+        original.clone()
+    } else {
+        read(index)?
+    };
+    Some([original, staged])
+}
+
+#[tauri::command]
+pub async fn git_line_bases(path: PathBuf) -> Option<[String; 2]> {
+    tauri::async_runtime::spawn_blocking(move || line_bases(&path))
+        .await
+        .ok()
+        .flatten()
+}
+
 #[tauri::command]
 pub async fn git_scan(folders: Vec<PathBuf>, files: Vec<PathBuf>) -> GitResult<Vec<Snapshot>> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -637,8 +808,9 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "pilcrow-git-{}-{}",
+                "pilcrow-git-{}-{:?}-{}",
                 std::process::id(),
+                std::thread::current().id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
@@ -664,6 +836,66 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0 .0);
         }
+    }
+
+    #[test]
+    fn popup_moves_only_the_selected_edit_even_with_nearby_changes() {
+        let fixture = Fixture::new();
+        let repo = &fixture.0;
+        let path = "notes [1].md";
+        let file = repo.0.join(path);
+        let toggle = |staged, untracked, start, before: &str, after: &str| {
+            repo.execute(Action::LineHunk {
+                path: path.into(),
+                staged,
+                untracked,
+                start,
+                before: before.into(),
+                after: after.into(),
+            })
+        };
+        let original = "a\nb\nc\nd";
+        fs::write(&file, original).unwrap();
+        toggle(false, true, 0, "", original).unwrap();
+        toggle(true, false, 0, "", original).unwrap();
+        assert!(repo.git(&["ls-files"]).unwrap().is_empty());
+        repo.git(&["add", "."]).unwrap();
+        repo.git(&["commit", "-m", "initial"]).unwrap();
+        let edited = "extra\na\nb\ninsert\nc\nchanged";
+        fs::write(&file, edited).unwrap();
+        toggle(false, false, 2, "", "insert\n").unwrap();
+        assert_eq!(line_bases(&file).unwrap()[1], "a\nb\ninsert\nc\nd");
+        assert!(toggle(false, false, 4, "d", "stale").is_err());
+        toggle(false, false, 4, "d", "changed").unwrap();
+        toggle(true, false, 2, "", "insert\n").unwrap();
+        assert_eq!(line_bases(&file).unwrap()[1], "a\nb\nc\nchanged");
+        toggle(true, false, 3, "d", "changed").unwrap();
+        assert_eq!(line_bases(&file).unwrap()[1], original);
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+        fs::write(&file, "a\nc\nd").unwrap();
+        toggle(false, false, 1, "b\n", "").unwrap();
+        assert_eq!(line_bases(&file).unwrap()[1], "a\nc\nd");
+        toggle(true, false, 1, "b\n", "").unwrap();
+        assert_eq!(line_bases(&file).unwrap()[1], original);
+    }
+
+    #[test]
+    fn editor_bases_follow_staging_in_nested_folders() {
+        let fixture = Fixture::new();
+        let repo = &fixture.0;
+        let file = repo.0.join("folder/notes [1].md");
+        fs::create_dir(file.parent().unwrap()).unwrap();
+        fs::write(&file, "first\n").unwrap();
+        assert_eq!(line_bases(&file).unwrap(), ["", ""]);
+        repo.git(&["add", "."]).unwrap();
+        assert_eq!(line_bases(&file).unwrap(), ["", "first\n"]);
+        repo.git(&["commit", "-m", "initial"]).unwrap();
+        fs::write(&file, "second\n").unwrap();
+        repo.git(&["add", "."]).unwrap();
+        fs::write(&file, "third\n").unwrap();
+        assert_eq!(line_bases(&file).unwrap(), ["first\n", "second\n"]);
+        repo.git(&["commit", "-m", "next"]).unwrap();
+        assert_eq!(line_bases(&file).unwrap(), ["second\n", "second\n"]);
     }
 
     #[test]

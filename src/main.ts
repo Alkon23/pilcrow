@@ -21,6 +21,7 @@ import { attachMinimap } from "./features/minimap";
 import { attachPreviewScroll } from "./features/langs/markdown/preview-scroll";
 import { attachFolderExplorer } from "./features/workspace/folder-explorer";
 import { attachGit } from "./features/git/git";
+import { attachLineMarkers } from "./features/git/line-markers";
 import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./features/workspace/workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
@@ -154,6 +155,9 @@ const shortcuts = createShortcuts({
 let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
 const minimap = attachMinimap(view, byId("minimap"), highlight);
+const lineMarkers = attachLineMarkers(view, highlight, minimap.refresh, async change => {
+  await gitPanel.toggleLineStage(change);
+});
 const previewScroll = attachPreviewScroll(view, preview, previewBody);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
 const csvTable = attachCsvTable({
@@ -245,7 +249,7 @@ const folderExplorer = attachFolderExplorer(
   },
 );
 
-const gitPanel = attachGit(workspace, () => folderExplorer.setVisible(false), notify, showStatus);
+const gitPanel = attachGit(workspace, () => folderExplorer.setVisible(false), notify, showStatus, lineMarkers.refresh);
 
 function openInFolder(path: string) {
   void workspace.run(async () => {
@@ -368,7 +372,7 @@ function makeState(text: string): EditorState {
   return EditorState.create({
     doc: text,
     extensions: [
-      lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), bracketMatching(), drawSelection(),
+      lineNumbers(), lineMarkers.extension, highlightActiveLineGutter(), highlightActiveLine(), bracketMatching(), drawSelection(),
       EditorState.allowMultipleSelections.of(true),
       EditorView.mouseSelectionStyle.of(middleDragSelection),
       EditorView.editorAttributes.compute(["selection"], (state) => ({
@@ -603,7 +607,8 @@ function render() {
   const next = active?.state ? active : null;
   const switched = renderedTab !== next;
   const showTable = csvTable.isOpen(next);
-  if (switched || (next?.state && next.state !== view.state)) {
+  const reset = switched || Boolean(next?.state && next.state !== view.state);
+  if (reset) {
     editorMenu.close(false);
     if (renderedTab) {
       if (switched && renderedTab.state === view.state) closeCompletion(view);
@@ -623,6 +628,7 @@ function render() {
     }
   }
   editorHost.hidden = !next || showTable;
+  lineMarkers.open(next && backing?.kind === "file" ? backing.path : undefined, reset);
   placeholder.hidden = Boolean(next);
   byId("placeholder-message").textContent = active?.error ?? (active ? "Opening document…" : "No open documents. Use File → New to start.");
   retryButton.hidden = !active?.error;
@@ -1190,7 +1196,10 @@ async function start() {
       }),
     ]);
     watchingFiles = true;
-    window.addEventListener("focus", () => scheduleFileRefresh(null));
+    window.addEventListener("focus", () => {
+      scheduleFileRefresh(null);
+      void lineMarkers.refresh();
+    });
     scheduleFileRefresh(null);
     void workspace.run(openLaunchPaths);
     scheduleUpdateCheck();

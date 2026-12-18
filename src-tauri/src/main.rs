@@ -131,6 +131,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             git::git_scan,
+            git::git_line_bases,
             git::git_action,
             files::load_workspace,
             files::save_workspace,

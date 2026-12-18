@@ -2,6 +2,8 @@ import { syntaxTree } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { highlightTree, type Highlighter } from "@lezer/highlight";
+import { gitChanges } from "./git/line-markers";
+import type { LineChange } from "./git/line-diff";
 
 const rowHeight = 3;
 const characterWidth = 0.8;
@@ -69,6 +71,10 @@ export function attachMinimap(view: EditorView, panel: HTMLElement, highlight: H
   const outline = panel.querySelector(".minimap-text")!;
   const viewport = panel.querySelector(".minimap-viewport")!;
   const labels = panel.querySelector(".minimap-labels")!;
+  const stripes = document.createElement("div");
+  stripes.className = "minimap-git";
+  panel.append(stripes);
+  let drawnChanges: LineChange[] | undefined;
   const scroller = view.scrollDOM;
   let drawnDoc: Text | undefined;
   let drawnTree: ReturnType<typeof syntaxTree> | undefined;
@@ -97,6 +103,21 @@ export function attachMinimap(view: EditorView, panel: HTMLElement, highlight: H
     const panelHeight = panel.clientHeight;
     const height = Math.min(panelHeight, doc.lines * rowHeight);
     if (!width || !height) return;
+
+    const changes = view.state.field(gitChanges, false);
+    if (changes !== drawnChanges || drawnHeight !== height || drawnDoc !== doc) {
+      const fragment = document.createDocumentFragment();
+      const scale = height / doc.lines;
+      for (const change of changes ?? []) {
+        const stripe = document.createElement("span");
+        stripe.className = `git-stripe ${change.kind}${change.staged ? " staged" : ""}`;
+        stripe.style.top = `${Math.min(height - 3, change.from * scale)}px`;
+        stripe.style.height = `${Math.max(3, (change.to - change.from) * scale)}px`;
+        fragment.append(stripe);
+      }
+      stripes.replaceChildren(fragment);
+      drawnChanges = changes;
+    }
 
     // The outline samples rows, so find section comments independently.
     if (drawnDoc !== doc) comments = sectionComments(doc);
