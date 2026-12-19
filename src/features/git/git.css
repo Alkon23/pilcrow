@@ -45,7 +45,7 @@
   min-height: 24px; padding: 1px 4px; margin-left: 10px; text-align: left;
 }
 #git-repos button[aria-current="true"] { background: color-mix(in srgb, var(--text) 5%, var(--canvas)); }
-.git-name { display: flex; flex: none; max-width: calc(100% - 42px); white-space: nowrap; }
+.git-name { display: flex; align-items: center; flex: none; max-width: calc(100% - 42px); white-space: nowrap; }
 .git-name:has(+ .git-directory.long) { max-width: 56%; }
 .git-name:has(+ .git-directory > bdi:empty) { max-width: 100%; }
 .git-name:has(~ .pending) { max-width: calc(100% - 62px); }

@@ -1,4 +1,5 @@
 import { git, type Repository } from "./git-data";
+import { fileIcon } from "../../shared/file-icon";
 
 export function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") {
   const element = document.createElement(tag);
@@ -31,7 +32,7 @@ export function fileButton(path: string, click: () => void, status = "") {
   file.title = path;
   const extension = name.match(/^.+(\.[a-z0-9]{1,6})$/i)?.[1] ?? "";
   const label = node("span", `git-name ${status}`);
-  label.append(node("span", "", name.slice(0, name.length - extension.length)), extension);
+  label.append(fileIcon(name), node("span", "", name.slice(0, name.length - extension.length)), extension);
   const dir = node("span", directory.length > 6 ? "git-directory long" : "git-directory");
   const pathText = node("bdi", "", directory);
   pathText.dir = "ltr";
@@ -145,7 +146,11 @@ function pull(repo: Repository, run: Run) {
 function commit(repo: Repository, push: boolean, run: Run) {
   const title = push ? "Commit & Push" : "Commit";
   const files = node("ul", "git-staged");
-  for (const change of repo.changes.filter(c => c.staged)) files.append(node("li", "", change.path));
+  for (const change of repo.changes.filter(c => c.staged)) {
+    const item = node("li", "", change.path);
+    item.prepend(fileIcon(splitPath(change.path).name));
+    files.append(item);
+  }
   const message = node("textarea");
   message.placeholder = "Commit message";
   message.setAttribute("aria-label", message.placeholder);

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { attachContextMenu } from "../../shared/context-menu";
+import { explorerIcon, fileIcon } from "../../shared/file-icon";
 import { displayPath, pathKey } from "./workspace";
 
 type FolderEntry = { name: string; path: string; folder: boolean };
@@ -21,21 +22,11 @@ type Actions = {
   deleteItem(root: string, entry: FolderEntry): void;
 };
 
-function icon(name: "folder" | "file") {
-  const namespace = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(namespace, "svg");
-  svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS(namespace, "use");
-  use.setAttribute("href", `#explorer-icon-${name}`);
-  svg.append(use);
-  return svg;
-}
-
 function entryLabel(entry: FolderEntry) {
   const name = document.createElement("bdi");
   name.className = "folder-entry-name";
   name.textContent = entry.name;
-  return [icon(entry.folder ? "folder" : "file"), name];
+  return [entry.folder ? explorerIcon("folder") : fileIcon(entry.name), name];
 }
 
 export function attachSidebar(pane: HTMLElement, divider: HTMLElement, panelBar: HTMLElement) {

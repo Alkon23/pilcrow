@@ -263,7 +263,17 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 #folder-tree .folder-file[aria-current="true"] { background: var(--selection); color: var(--text); }
 #folder-tree .folder-file:focus { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 #folder-tree :focus-visible { outline-offset: -2px; }
-#folder-tree svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.35; }
+.explorer-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  vertical-align: middle;
+  margin-right: 6px;
+  pointer-events: none;
+}
+svg.explorer-icon { fill: none; stroke: var(--muted); stroke-width: 1.35; }
+#folder-tree .explorer-icon { margin-right: 0; }
+#folder-tree summary .explorer-icon { width: 14px; height: 14px; }
 .folder-entry-name { white-space: nowrap; }
 .folder-contents { padding-left: 5px; margin-left: 12px; border-left: 1px solid var(--divider); }
 .folder-remove {

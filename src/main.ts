@@ -17,6 +17,7 @@ import { attachThemeEditor } from "./features/customization/theme";
 import { createShortcuts } from "./features/customization/shortcuts";
 import { attachTerminal } from "./features/terminal";
 import { attachContextMenu } from "./shared/context-menu";
+import { fileIcon } from "./shared/file-icon";
 import { attachMinimap } from "./features/minimap";
 import { attachPreviewScroll } from "./features/langs/markdown/preview-scroll";
 import { attachFolderExplorer } from "./features/workspace/folder-explorer";
@@ -476,7 +477,10 @@ function updateTab(tab: Tab) {
   const changed = hasChanges(tab);
   element.item.classList.toggle("is-active", active);
   element.item.classList.toggle("is-dirty", changed);
-  element.title.data = entry.label;
+  if (element.title.data !== entry.label) {
+    element.title.data = entry.label;
+    element.name.replaceChildren(fileIcon(entry.label), element.title);
+  }
   const path = entry.backing.kind === "file" ? entry.backing.path : entry.label;
   if (entry.backing.kind === "file") element.name.setAttribute("aria-haspopup", "menu");
   else element.name.removeAttribute("aria-haspopup");
@@ -517,7 +521,6 @@ function renderTabs() {
         ];
       }, name);
       const title = document.createTextNode("");
-      name.append(title);
       const close = document.createElement("button");
       close.type = "button";
       close.className = "tab-close";
