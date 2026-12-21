@@ -3,7 +3,7 @@ import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutt
 import { history, indentMore, isolateHistory, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
 import { openSearchPanel } from "@codemirror/search";
 import { autocompletion, closeCompletion, completeAnyWord, type CompletionContext } from "@codemirror/autocomplete";
-import { bracketMatching, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { bracketMatching, foldGutter, forceParsing, HighlightStyle, indentRange, indentUnit, language, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -369,11 +369,34 @@ function middleDragSelection(editor: EditorView, start: MouseEvent): MouseSelect
   };
 }
 
+const blockFolding = foldGutter({
+  markerDOM(open) {
+    const marker = document.createElement("span");
+    marker.className = open ? "fold-open" : "fold-closed";
+    marker.title = open ? "Collapse block" : "Expand block";
+    return marker;
+  },
+});
+
+// Line numbers and fold markers live in separate columns. Hit-test the same
+// row in the fold gutter so wrapped lines and sparse markers stay aligned.
+editorHost.addEventListener("mouseover", (event) => {
+  const number = event.target;
+  if (!(number instanceof Element) || !number.matches(".cm-lineNumbers .cm-gutterElement")) return;
+  const gutter = editorHost.querySelector(".cm-foldGutter")?.getBoundingClientRect();
+  if (!gutter) return;
+  const target = document.elementFromPoint(gutter.left + gutter.width / 2, event.clientY);
+  const row = target?.closest(".cm-foldGutter .cm-gutterElement");
+  if (!row) return;
+  row.classList.add("fold-hover");
+  number.addEventListener("mouseleave", () => row.classList.remove("fold-hover"), { once: true });
+});
+
 function makeState(text: string): EditorState {
   return EditorState.create({
     doc: text,
     extensions: [
-      lineNumbers(), lineMarkers.extension, highlightActiveLineGutter(), highlightActiveLine(), bracketMatching(), drawSelection(),
+      lineNumbers(), blockFolding, lineMarkers.extension, highlightActiveLineGutter(), highlightActiveLine(), bracketMatching(), drawSelection(),
       EditorState.allowMultipleSelections.of(true),
       EditorView.mouseSelectionStyle.of(middleDragSelection),
       EditorView.editorAttributes.compute(["selection"], (state) => ({

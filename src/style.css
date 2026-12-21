@@ -297,6 +297,26 @@ svg.explorer-icon { fill: none; stroke: var(--muted); stroke-width: 1.35; }
 #editor .cm-content { padding: 12px 0; caret-color: var(--text); }
 #editor .cm-line { padding-inline: 12px; }
 #editor .cm-gutters { background: var(--surface); border-color: var(--divider); color: var(--muted); }
+#editor .cm-foldGutter span {
+  display: inline-grid;
+  place-items: center;
+  width: 1.2em;
+  height: 1lh;
+  padding: 0;
+  vertical-align: top;
+}
+#editor .cm-foldGutter span::before {
+  content: "";
+  width: .42em;
+  height: .42em;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+#editor .cm-foldGutter .fold-open::before { transform: translateY(-15%) rotate(45deg); }
+#editor .cm-foldGutter .cm-gutterElement:not(:hover, .fold-hover) .fold-open { opacity: 0; }
+#editor .cm-foldGutter span:hover { color: var(--text); }
+#editor .cm-foldPlaceholder { background: var(--control); color: var(--text); border-color: var(--control-border); }
 #editor .cm-activeLineGutter, #editor .cm-editor:not(.has-selection) .cm-activeLine { background: var(--control-hover); }
 #editor .cm-editor.has-selection .cm-activeLine { background: transparent; }
 #editor .cm-editor .cm-selectionBackground, #editor .cm-content ::selection { background: var(--selection); }
