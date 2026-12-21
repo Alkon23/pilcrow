@@ -1,6 +1,6 @@
 import { attachContextMenu } from "../../shared/context-menu";
 import { attachSidebar } from "../workspace/folder-explorer";
-import { git, scan, type Change, type Repository, type ReviewFile } from "./git-data";
+import { git, openRepositoryInBrowser, scan, type Change, type Repository, type ReviewFile } from "./git-data";
 import { finishReview, readReview, reviewView } from "./git-review";
 import { branches, button, confirmAction, fileButton, group, heading, node, operationMessages, repositoryMenu, row, type BindMenu, type MenuItems, type Run } from "./git-ui";
 import { historyView, newHistory } from "./git-history";
@@ -325,7 +325,9 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       label.append(node("strong", "", repo.name), node("small", "", `${repo.branch} · From open ${repo.folder ? "folder" : "file"}`));
       const more = button("⋯", () => {}, "icon-button");
       more.setAttribute("aria-label", `${repo.name} actions`);
-      const actions = repositoryMenu(repo, run, () => void openPage({ root, kind: "log", history: newHistory() }));
+      const actions = repositoryMenu(repo, run,
+        () => void openPage({ root, kind: "log", history: newHistory() }),
+        () => void openRepositoryInBrowser(root).catch(report));
       bind(summary, actions, false);
       bind(more, actions);
       const counts = row(node("span", repo.ahead ? "pending" : "", `↑${repo.ahead}`), node("span", repo.behind ? "pending" : "", `↓${repo.behind}`));

@@ -162,11 +162,13 @@ function commit(repo: Repository, push: boolean, run: Run) {
   message.focus();
 }
 
-export function repositoryMenu(repo: Repository, run: Run, log: () => void): MenuItems {
+export function repositoryMenu(repo: Repository, run: Run, log: () => void, openInBrowser: () => void): MenuItems {
   const blocked = !!repo.operation || !!repo.conflicts.length;
   const empty = !repo.changes.some(c => c.staged);
   return [
-    ["Show log", log], ["New branch…", () => branchName(repo, run, "HEAD"), blocked],
+    ["Open in browser", openInBrowser], 
+    ["Show log", log], 
+    ["New branch…", () => branchName(repo, run, "HEAD"), blocked],
     ["Fetch", () => run(repo, "fetch")], ["Pull…", () => pull(repo, run), blocked],
     ["Push", () => run(repo, "push"), blocked],
     ["Commit…", () => commit(repo, false, run), blocked || empty],

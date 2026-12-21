@@ -6,6 +6,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+use tauri::Url;
+use tauri_plugin_opener::OpenerExt;
+
 type GitResult<T> = Result<T, String>;
 
 // Keep command selection native. In particular, paths from status are literal
@@ -76,6 +79,31 @@ impl Repo {
 
     fn git(&self, args: &[&str]) -> GitResult<String> {
         self.run(args, None)
+    }
+
+    fn browser_url(&self) -> GitResult<Url> {
+        let names = self.git(&["remote"])?;
+        let branch_remote = self
+            .git(&["symbolic-ref", "--quiet", "HEAD"])
+            .ok()
+            .and_then(|branch| {
+                let branch = branch.trim_end().strip_prefix("refs/heads/")?;
+                self.git(&["config", "--get", &format!("branch.{branch}.remote")])
+                    .ok()
+            });
+        let mut remotes: Vec<_> = names.lines().collect();
+        remotes.sort_by_key(|name| match *name {
+            name if Some(name) == branch_remote.as_deref().map(str::trim_end) => 0,
+            "origin" => 1,
+            _ => 2,
+        });
+        remotes
+            .into_iter()
+            .find_map(|name| {
+                let remote = self.git(&["remote", "get-url", "--", name]).ok()?;
+                remote_browser_url(remote.trim_end())
+            })
+            .ok_or_else(|| "No remote with a web URL is configured for this repository.".into())
     }
 
     fn operation(&self) -> GitResult<Option<String>> {
@@ -695,6 +723,65 @@ pub async fn git_action(root: PathBuf, action: Action) -> GitResult<String> {
         .map_err(|e| e.to_string())?
 }
 
+fn remote_browser_url(remote: &str) -> Option<Url> {
+    if remote.contains('\\') || remote.chars().any(char::is_control) {
+        return None;
+    }
+    let mut url = if remote.contains("://") {
+        let remote = Url::parse(remote).ok()?;
+        match remote.scheme() {
+            "http" | "https" => remote,
+            "ssh" | "git" => {
+                let mut url = Url::parse(&format!("https://{}", remote.host()?)).ok()?;
+                url.set_path(remote.path());
+                url
+            }
+            _ => return None,
+        }
+    } else {
+        // Git's scp-style syntax: [user@]host:path. Exclude drive paths and remote helpers.
+        let (authority, path) = remote.split_once(':')?;
+        let host = authority.rsplit('@').next()?;
+        if host.is_empty()
+            || authority.len() == 1
+            || authority.contains('/')
+            || path.starts_with(':')
+            || !host
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+        {
+            return None;
+        }
+        let mut url = Url::parse(&format!("https://{host}")).ok()?;
+        url.set_path(path);
+        url
+    };
+
+    let path = url.path().trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path).to_owned();
+    if path.trim_matches('/').is_empty() {
+        return None;
+    }
+    url.set_path(&path);
+    url.set_username("").ok()?;
+    url.set_password(None).ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
+}
+
+#[tauri::command]
+pub async fn git_open_in_browser(app: tauri::AppHandle, root: PathBuf) -> GitResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let url = Repo(root).browser_url()?;
+        app.opener()
+            .open_url(url.to_string(), None::<&str>)
+            .map_err(|error| format!("Could not open the repository in a browser: {error}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // Resolve both revisions relative to the file, independently of the Git sidebar.
 fn line_bases(file: &Path) -> Option<[String; 2]> {
     let repo = Repo(file.parent()?.to_owned());
@@ -836,6 +923,63 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0 .0);
         }
+    }
+
+    #[test]
+    fn browser_urls_convert_network_remotes_without_forwarding_credentials() {
+        for (remote, expected) in [
+            (
+                "https://user:token@example.org:8443/group/repo.git/?token=secret#ref",
+                "https://example.org:8443/group/repo",
+            ),
+            (
+                "ssh://git@example.org:2222/group/nested/repo.git",
+                "https://example.org/group/nested/repo",
+            ),
+            (
+                "git@example.org:group/repo.git",
+                "https://example.org/group/repo",
+            ),
+            (
+                "git://example.org/group/my%20repo.git",
+                "https://example.org/group/my%20repo",
+            ),
+        ] {
+            assert_eq!(remote_browser_url(remote).unwrap().as_str(), expected);
+        }
+        for remote in [
+            "C:/repos/test.git",
+            "../test.git",
+            "file:///test.git",
+            "ext::command",
+            "https://example.org/",
+        ] {
+            assert!(remote_browser_url(remote).is_none(), "{remote}");
+        }
+    }
+
+    #[test]
+    fn browser_uses_branch_remote_then_origin_then_other_remotes() {
+        let fixture = Fixture::new();
+        let repo = &fixture.0;
+        assert!(repo.browser_url().is_err());
+        repo.git(&["remote", "add", "mirror", "git@example.org:mirror/repo.git"])
+            .unwrap();
+        repo.git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.org/origin/repo.git",
+        ])
+        .unwrap();
+        assert_eq!(repo.browser_url().unwrap().path(), "/origin/repo");
+        repo.git(&["config", "branch.main.remote", "mirror"])
+            .unwrap();
+        assert_eq!(repo.browser_url().unwrap().path(), "/mirror/repo");
+        repo.git(&["config", "branch.main.remote", "."]).unwrap();
+        repo.git(&["remote", "set-url", "origin", "../local-repo"])
+            .unwrap();
+        assert_eq!(repo.browser_url().unwrap().path(), "/mirror/repo");
     }
 
     #[test]

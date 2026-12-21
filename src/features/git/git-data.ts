@@ -34,6 +34,10 @@ export function git(root: string, kind: string, args: object = {}) {
   return invoke<string>("git_action", { root, action: { ...args, kind } });
 }
 
+export function openRepositoryInBrowser(root: string) {
+  return invoke<void>("git_open_in_browser", { root });
+}
+
 export type Conflict = {
   start: number;
   end: number;

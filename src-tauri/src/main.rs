@@ -133,6 +133,7 @@ fn main() {
             git::git_scan,
             git::git_line_bases,
             git::git_action,
+            git::git_open_in_browser,
             files::load_workspace,
             files::save_workspace,
             fonts::list_system_fonts,
