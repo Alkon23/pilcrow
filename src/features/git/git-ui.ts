@@ -170,7 +170,7 @@ export function branchName(repo: Repository, run: Run, from: string, rename = fa
   input.select();
 }
 
-function pull(repo: Repository, run: Run) {
+function choosePullMethod(repo: Repository, run: Run) {
   const smart = repo.changes.length > 0;
   const methods = smart ? [
     { name: "Smart Merge", rebase: false, detail: "Stash local changes and untracked files, merge, then restore them." },
@@ -221,11 +221,15 @@ function commit(repo: Repository, push: boolean, run: Run) {
 export function repositoryMenu(repo: Repository, run: Run, log: () => void, openInBrowser: () => void): MenuItems {
   const blocked = !!repo.operation || !!repo.conflicts.length;
   const empty = !repo.changes.some(c => c.staged);
+  const directPull = repo.changes.length === 0 && repo.ahead === 0;
   return [
     ["Open in browser", openInBrowser], 
     ["Show log", log], 
     ["New branch…", () => branchName(repo, run, "HEAD"), blocked],
-    ["Fetch", () => run(repo, "fetch")], ["Pull…", () => pull(repo, run), blocked],
+    ["Fetch", () => run(repo, "fetch")],
+    directPull
+      ? ["Pull", () => run(repo, "pull", { rebase: false, smart: false }), blocked]
+      : ["Pull…", () => choosePullMethod(repo, run), blocked],
     ["Push", () => run(repo, "push"), blocked],
     ["Commit…", () => commit(repo, false, run), blocked || empty],
     ["Commit & Push…", () => commit(repo, true, run), blocked || empty],
