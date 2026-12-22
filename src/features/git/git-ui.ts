@@ -73,6 +73,8 @@ export function operationMessages(kind: string, args: object): [string, string] 
     return [`${stage ? "Staging" : "Unstaging"} ${target}`, `${target} ${stage ? "staged" : "unstaged"}`];
   }
   if (kind === "finish" && "abort" in args && args.abort) return ["Aborting operation", "Operation aborted"];
+  if (kind === "delete" && "force" in args && args.force) return ["Force deleting local branch", "Local branch deleted"];
+  if (kind === "updateBranch" && "name" in args) return [`Updating ${args.name}`, `${args.name} is up to date`];
   if (kind === "commit" && "push" in args && args.push) return ["Committing and pushing changes", "Committed and pushed"];
   const messages: Record<string, [string, string]> = {
     fetch: ["Fetching updates", "Fetch complete"], pull: ["Pulling changes", "Pull complete"],
@@ -110,6 +112,11 @@ export function confirmAction(title: string, detail: string, submit: () => void)
   dialog(title, detail, title, [], submit);
 }
 
+async function branchRefs(repo: Repository) {
+  const data = await git(repo.root, "branches");
+  return data.trimEnd().split("\n").map(line => line.split("\t")).filter(([ref, symbolic]) => ref && !symbolic);
+}
+
 export function branchName(repo: Repository, run: Run, from: string, rename = false) {
   const input = node("input");
   input.value = rename ? from : "";
@@ -118,29 +125,74 @@ export function branchName(repo: Repository, run: Run, from: string, rename = fa
   input.setAttribute("aria-label", "Branch name");
   const field = node("label", "field", "Branch name");
   field.append(input);
-  dialog(rename ? "Rename branch" : "New branch", `${repo.name} · ${from}`, rename ? "Rename" : "Create and check out", [field], () => {
-    if (rename) run(repo, "rename", { name: from, new: input.value.trim() });
-    else run(repo, "create", { name: input.value.trim(), from });
-  });
+  if (rename) {
+    dialog("Rename branch", `${repo.name} · ${from}`, "Rename", [field],
+      () => run(repo, "rename", { name: from, new: input.value.trim() }));
+  } else {
+    const source = node("select");
+    const namedHead = !repo.status.startsWith("## HEAD (") && !repo.status.startsWith("## No commits yet on ");
+    const initialRef = from === "HEAD" && namedHead ? `refs/heads/${repo.branch}` : from;
+    const initialLabel = from === "HEAD" ? (namedHead ? repo.branch : "HEAD") : `Selected commit (${from.slice(0, 8)})`;
+    source.add(new Option(initialLabel, initialRef));
+    source.disabled = true;
+    const sourceField = node("label", "field", "Source ref");
+    const status = node("small", "muted", "Loading branches…");
+    status.setAttribute("role", "status");
+    sourceField.append(source);
+    const submit = dialog("New branch", repo.name, "Create and check out", [field, sourceField, status],
+      () => run(repo, "create", { name: input.value.trim(), from: source.value }));
+    submit.disabled = true;
+    void branchRefs(repo).then(refs => {
+      const local = node("optgroup");
+      local.label = "Local branches";
+      const remote = node("optgroup");
+      remote.label = "Fetched remote branches";
+      for (const [ref] of refs) {
+        const group = ref.startsWith("refs/heads/") ? local : remote;
+        group.append(new Option(ref.replace(/^refs\/(heads|remotes)\//, ""), ref));
+      }
+      if (refs.some(([ref]) => ref === initialRef)) source.replaceChildren();
+      if (local.childElementCount) source.append(local);
+      if (remote.childElementCount) source.append(remote);
+      source.value = initialRef;
+      status.hidden = true;
+    }, error => {
+      status.textContent = `Could not load branches: ${String(error)}`;
+    }).finally(() => {
+      source.disabled = false;
+      submit.disabled = false;
+    });
+  }
   input.select();
 }
 
 function pull(repo: Repository, run: Run) {
-  const choices = ["Merge", "Rebase"].map((method, i) => {
+  const smart = repo.changes.length > 0;
+  const methods = smart ? [
+    { name: "Smart Merge", rebase: false, detail: "Stash local changes and untracked files, merge, then restore them." },
+    { name: "Smart Rebase", rebase: true, detail: "Stash local changes and untracked files, rebase, then restore them." },
+  ] : [
+    { name: "Merge", rebase: false, detail: "Keep both histories and create a merge commit if the branches diverged." },
+    { name: "Rebase", rebase: true, detail: "Replay local commits on top of incoming changes. Their IDs will change." },
+  ];
+  let selected = methods[0];
+  const choices = methods.map((method, i) => {
     const option = node("label", "git-option");
     const radio = node("input");
     radio.type = "radio";
     radio.name = "method";
     radio.checked = !i;
-    radio.onchange = () => { submit.textContent = `Pull with ${method.toLowerCase()}`; };
-    const label = node("span", "", method);
-    label.append(node("small", "", i ? "Replay local commits on top of incoming changes. Their IDs will change." :
-      "Keep both histories and create a merge commit if the branches diverged."));
+    radio.onchange = () => {
+      selected = method;
+      submit.textContent = `Pull with ${method.name.toLowerCase()}`;
+    };
+    const label = node("span", "", method.name);
+    label.append(node("small", "", method.detail));
     option.append(radio, label);
     return option;
   });
   const submit = dialog(`Pull into ${repo.branch}`, `${repo.name} · ↑${repo.ahead} ↓${repo.behind} since last fetch`,
-    "Pull with merge", choices, () => run(repo, "pull", { rebase: choices[1].querySelector("input")!.checked }));
+    `Pull with ${selected.name.toLowerCase()}`, choices, () => run(repo, "pull", { rebase: selected.rebase, smart }));
 }
 
 function commit(repo: Repository, push: boolean, run: Run) {
@@ -180,10 +232,7 @@ export async function branches(repo: Repository, bind: BindMenu, run: Run, jump:
   const tree = node("div", "git-branches");
   const local = group("Local"), remote = group("Remote");
   tree.append(button("New branch…", () => branchName(repo, run, "HEAD")), local, remote);
-  const data = await git(repo.root, "branches");
-  for (const line of data.trimEnd().split("\n")) {
-    const [ref, symbolic, upstream] = line.split("\t");
-    if (!ref || symbolic) continue;
+  for (const [ref, , upstream, inUse] of await branchRefs(repo)) {
     const isRemote = ref.startsWith("refs/remotes/");
     const name = ref.replace(/^refs\/(heads|remotes)\//, "");
     const current = !isRemote && repo.branch === name;
@@ -197,10 +246,15 @@ export async function branches(repo: Repository, bind: BindMenu, run: Run, jump:
     const merge = (squash: boolean) => confirmAction(squash ? "Squash and commit" : "Merge",
       `${name} → ${repo.branch}`, () => run(repo, "merge", { name: ref, squash }));
     const items: MenuItems = [["Check out", () => run(repo, "switch", { name, remote: isRemote }), current]];
+    if (!isRemote && !current) {
+      items.push(["Update from upstream…", () => confirmAction("Update from upstream",
+        `${upstream} → ${name}\n\nFast-forward ${name} without switching branches. If the histories diverged, the branch will stay unchanged.`,
+        () => run(repo, "updateBranch", { name, upstream })), !upstream || !!inUse]);
+    }
     if (!isRemote) items.push(["Rename…", () => branchName(repo, run, name, true)]);
     items.push(
       [isRemote ? "Delete remote…" : "Delete…", () => confirmAction("Delete branch", name,
-        () => run(repo, "delete", { name, remote: isRemote })), current],
+        () => run(repo, "delete", { name, remote: isRemote })), current || !!inUse],
       ["Merge into current branch…", () => merge(false), current],
       ["Squash and commit into current branch…", () => merge(true), current],
     );

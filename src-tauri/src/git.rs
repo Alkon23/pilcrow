@@ -106,9 +106,13 @@ impl Repo {
             .ok_or_else(|| "No remote with a web URL is configured for this repository.".into())
     }
 
-    fn operation(&self) -> GitResult<Option<String>> {
+    fn git_dir(&self) -> GitResult<PathBuf> {
         let dir = self.git(&["rev-parse", "--absolute-git-dir"])?;
-        let dir = Path::new(dir.trim_end());
+        Ok(PathBuf::from(dir.trim_end()))
+    }
+
+    fn operation(&self) -> GitResult<Option<String>> {
+        let dir = self.git_dir()?;
         for (marker, operation) in [
             ("rebase-merge", "rebase"),
             ("rebase-apply", "rebase"),
@@ -329,7 +333,7 @@ impl Repo {
             }
             Branches => self.git(&[
                 "for-each-ref",
-                "--format=%(refname)%09%(symref)%09%(upstream:short)",
+                "--format=%(refname)%09%(symref)%09%(upstream:short)%09%(if)%(worktreepath)%(then)busy%(end)",
                 "refs/heads",
                 "refs/remotes",
             ]),
@@ -377,12 +381,8 @@ impl Repo {
                 "--",
             ]),
             Fetch => self.git(&["fetch", "--all", "--prune"]),
-            Pull { rebase } => self.git(&[
-                "pull",
-                "--no-edit",
-                "--ff",
-                if rebase { "--rebase" } else { "--no-rebase" },
-            ]),
+            UpdateBranch { name, upstream } => self.update_branch(&name, &upstream),
+            Pull { rebase, smart } => self.pull(rebase, smart),
             Push => self.git(&["-c", "push.autoSetupRemote=true", "push"]),
             Commit { message, push } => {
                 let output = self.git(&["commit", "-m", &message])?;
@@ -421,16 +421,23 @@ impl Repo {
             Rename { name, new } => {
                 self.git(&["branch", "-m", reference(&name)?, reference(&new)?])
             }
-            Delete { name, remote } => {
+            Delete {
+                name,
+                remote,
+                force,
+            } => {
                 let name = reference(&name)?;
                 if remote {
+                    if force {
+                        return Err("Force delete is only available for local branches.".into());
+                    }
                     let (origin, branch) = name.split_once('/').ok_or("Missing remote")?;
                     if !self.git(&["remote"])?.lines().any(|r| r == origin) {
                         return Err("Unknown remote".into());
                     }
                     self.git(&["push", origin, "--delete", &format!("refs/heads/{branch}")])
                 } else {
-                    self.git(&["branch", "-d", name])
+                    self.git(&["branch", if force { "-D" } else { "-d" }, "--", name])
                 }
             }
             Merge { name, squash } => {
@@ -477,9 +484,180 @@ impl Repo {
                 if self.operation()?.as_deref() != Some(&operation) {
                     return Err("Operation changed. Refresh Git.".into());
                 }
-                self.git(&[&operation, if abort { "--abort" } else { "--continue" }])
+                let pending = self.pending_stash(&operation)?;
+                let result = self.git(&[&operation, if abort { "--abort" } else { "--continue" }]);
+                if let Some((path, id)) = pending {
+                    if self.operation()?.is_none() {
+                        // Rebase removes its own state directory on completion.
+                        if path.exists() {
+                            fs::remove_file(path).map_err(|e| format!("Changes remain in stash {id}: {e}"))?;
+                        }
+                        self.restore_stash(&id)?;
+                    }
+                }
+                result
             }
         }
+    }
+
+    fn update_branch(&self, name: &str, upstream: &str) -> GitResult<String> {
+        let target = format!("refs/heads/{}", reference(name)?);
+        self.git(&["check-ref-format", &target])?;
+        let rows = self.git(&[
+            "for-each-ref",
+            "--format=%(refname)%09%(upstream:short)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(worktreepath)",
+            &target,
+        ])?;
+        let fields: Vec<_> = rows
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .splitn(5, '\t')
+            .collect();
+        let [branch, tracking, remote, source, worktree] = fields.as_slice() else {
+            return Err("Branch no longer exists. Refresh Git.".into());
+        };
+        if *branch != target
+            || *tracking != upstream
+            || remote.is_empty()
+            || *remote == "."
+            || !source.starts_with("refs/heads/")
+        {
+            return Err("The remote upstream is missing or changed. Refresh Git.".into());
+        }
+        if !worktree.is_empty() {
+            return Err(format!("{name} is checked out in a worktree."));
+        }
+        // A non-forced heads refspec lets Git enforce fast-forward and worktree
+        // protection at fetch time, even if the branch changed since the scan.
+        self.git(&[
+            "fetch",
+            "--no-write-fetch-head",
+            "--no-tags",
+            "--",
+            remote,
+            &format!("{source}:{target}"),
+        ])
+        .map_err(|e| {
+            if e.contains("non-fast-forward") {
+                format!("Cannot fast-forward {name}. Check it out to merge or rebase.\n{e}")
+            } else {
+                e
+            }
+        })
+    }
+
+    fn pull(&self, rebase: bool, smart: bool) -> GitResult<String> {
+        let args = [
+            "pull",
+            "--no-edit",
+            "--ff",
+            if rebase { "--rebase" } else { "--no-rebase" },
+        ];
+        if !smart {
+            return self.git(&args);
+        }
+        if self.operation()?.is_some() || !self.git(&["ls-files", "-u", "-z"])?.is_empty() {
+            return Err("Finish the current Git operation before pulling.".into());
+        }
+        if self
+            .status()?
+            .split('\0')
+            .nth(1)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return self.git(&args);
+        }
+        let label = format!(
+            "Pilcrow smart pull {}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        // Stash invokes clean with the :/ pathspec internally. Literal
+        // pathspec mode would leave the untracked files in the worktree.
+        self.git(&[
+            "--no-literal-pathspecs",
+            "stash",
+            "push",
+            "--include-untracked",
+            "-m",
+            &label,
+        ])?;
+        // The stash stack is shared with other worktrees. Never assume that
+        // stash@{0} is ours, even if push exited successfully.
+        let list = self.git(&["stash", "list", "--format=%H%x09%gs"])?;
+        let id = list
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(id, subject)| subject.ends_with(&label).then_some(id))
+            .ok_or_else(|| {
+                format!("Could not verify stash '{label}'. Pull cancelled. Check your stash list.")
+            })?;
+        let result = self.require_clean().and_then(|_| self.git(&args));
+        if result.is_err() {
+            if let Some(op) = self.operation()? {
+                let path = self.stash_marker(&op)?;
+                fs::write(path, id).map_err(|e| {
+                    format!("Pull paused. Restore stash {id} manually after resolving: {e}")
+                })?;
+                return result;
+            }
+        }
+        self.restore_stash(id).map_err(|e| match &result {
+            Ok(_) => format!("Pull completed. {e}"),
+            Err(error) => format!("{e}\nPull failed: {error}"),
+        })?;
+        result
+    }
+
+    fn stash_marker(&self, op: &str) -> GitResult<PathBuf> {
+        let mut dir = self.git_dir()?;
+        if op == "rebase" {
+            dir = if dir.join("rebase-merge").exists() {
+                dir.join("rebase-merge")
+            } else {
+                dir.join("rebase-apply")
+            };
+        }
+        Ok(dir.join("pilcrow-smart-pull"))
+    }
+
+    fn pending_stash(&self, op: &str) -> GitResult<Option<(PathBuf, String)>> {
+        if !matches!(op, "merge" | "rebase") {
+            return Ok(None);
+        }
+        let path = self.stash_marker(op)?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        // An earlier merge may have been finished outside Pilcrow.
+        if op == "merge" {
+            let modified = |file: &Path| {
+                fs::metadata(file)
+                    .and_then(|m| m.modified())
+                    .map_err(|e| e.to_string())
+            };
+            if modified(&path)? < modified(&path.with_file_name("MERGE_HEAD"))? {
+                return Ok(None);
+            }
+        }
+        let id = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        commit_id(&id)?;
+        Ok(Some((path, id)))
+    }
+
+    fn restore_stash(&self, id: &str) -> GitResult<()> {
+        self.git(&["stash", "apply", "--index", id])
+            .map_err(|e| format!("Could not fully restore local changes. Stash {id} was kept. Review your files before retrying.\n{e}"))?;
+        let list = self.git(&["stash", "list", "--format=%H"])?;
+        if let Some(index) = list.lines().position(|hash| hash == id) {
+            self.git(&["stash", "drop", &format!("stash@{{{index}}}")])
+                .map_err(|e| format!("Local changes restored. Could not remove stash {id}: {e}"))?;
+        }
+        Ok(())
     }
 
     fn apply_commits(&self, command: &str, hashes: Vec<String>) -> GitResult<String> {
@@ -662,8 +840,14 @@ pub enum Action {
         hash: String,
     },
     Fetch,
+    UpdateBranch {
+        name: String,
+        upstream: String,
+    },
     Pull {
         rebase: bool,
+        #[serde(default)]
+        smart: bool,
     },
     Push,
     Commit {
@@ -685,6 +869,8 @@ pub enum Action {
     Delete {
         name: String,
         remote: bool,
+        #[serde(default)]
+        force: bool,
     },
     Merge {
         name: String,
@@ -917,6 +1103,162 @@ mod tests {
             }
             test
         }
+    }
+
+    fn commit_file(repo: &Repo, path: &str, text: &str) {
+        fs::write(repo.0.join(path), text).unwrap();
+        repo.git(&["add", "--", path]).unwrap();
+        repo.git(&["commit", "-m", text]).unwrap();
+    }
+
+    fn tracking_pair() -> (Fixture, Fixture) {
+        let remote = Fixture::new();
+        let local = Fixture::new();
+        commit_file(&remote.0, "base", "initial\n");
+        let repo = &local.0;
+        repo.git(&["remote", "add", "mirror", remote.0 .0.to_str().unwrap()])
+            .unwrap();
+        repo.git(&["fetch", "mirror"]).unwrap();
+        repo.git(&["switch", "-c", "topic", "--track", "mirror/main"])
+            .unwrap();
+        (remote, local)
+    }
+
+    #[test]
+    fn force_delete_only_removes_local_branches_not_checked_out_in_any_worktree() {
+        let fixture = Fixture::new();
+        let repo = &fixture.0;
+        commit_file(repo, "base", "initial");
+        repo.git(&["switch", "-c", "topic"]).unwrap();
+        commit_file(repo, "topic", "unmerged");
+        let delete = |name: &str, remote, force| {
+            repo.execute(Action::Delete {
+                name: name.into(),
+                remote,
+                force,
+            })
+        };
+        assert!(delete("topic", false, true).is_err());
+        repo.git(&["switch", "main"]).unwrap();
+        let error = delete("topic", false, false).unwrap_err();
+        assert!(error
+            .lines()
+            .next()
+            .unwrap()
+            .to_lowercase()
+            .starts_with("error: the branch 'topic' is not fully merged"));
+        repo.git(&["worktree", "add", "linked", "topic"]).unwrap();
+        assert!(delete("topic", false, true).is_err());
+        repo.git(&["worktree", "remove", "linked"]).unwrap();
+        assert!(delete("origin/topic", true, true)
+            .unwrap_err()
+            .contains("only available for local branches"));
+        delete("topic", false, true).unwrap();
+        assert!(repo
+            .git(&["show-ref", "--verify", "refs/heads/topic"])
+            .is_err());
+        repo.git(&["branch", "merged"]).unwrap();
+        delete("merged", false, false).unwrap();
+    }
+
+    #[test]
+    fn update_branch_respects_upstream_and_leaves_active_worktree_alone() {
+        let (remote, local) = tracking_pair();
+        let repo = &local.0;
+        let update = || {
+            repo.execute(Action::UpdateBranch {
+                name: "topic".into(),
+                upstream: "mirror/main".into(),
+            })
+        };
+        assert!(update().is_err());
+        repo.git(&["switch", "-c", "work"]).unwrap();
+        fs::write(repo.0.join("base"), "editing").unwrap();
+        repo.git(&["add", "base"]).unwrap();
+        let before = repo.status().unwrap();
+        commit_file(&remote.0, "incoming", "next");
+        update().unwrap();
+        assert_eq!(repo.status().unwrap(), before);
+        assert_eq!(repo.git(&["show", "topic:incoming"]).unwrap(), "next");
+        assert!(!repo.0.join("incoming").exists());
+        assert!(repo.update_branch("topic", "other/main").is_err());
+        repo.git(&["worktree", "add", "linked", "topic"]).unwrap();
+        let linked = Repo(repo.0.join("linked"));
+        commit_file(&linked, "local", "diverged");
+        commit_file(&remote.0, "incoming", "more");
+        assert!(update().unwrap_err().contains("checked out"));
+        repo.git(&["worktree", "remove", "linked"]).unwrap();
+        assert!(update().unwrap_err().contains("fast-forward"));
+        assert_eq!(repo.git(&["show", "topic:local"]).unwrap(), "diverged");
+    }
+
+    #[test]
+    fn smart_pull_preserves_partial_staging_untracked_files_and_existing_stashes() {
+        let (remote, local) = tracking_pair();
+        let repo = &local.0;
+        let file = repo.0.join("base");
+        fs::write(&file, "older").unwrap();
+        repo.git(&["stash", "push"]).unwrap();
+        let older = repo.git(&["stash", "list"]).unwrap();
+        fs::write(&file, "staged").unwrap();
+        repo.git(&["add", "base"]).unwrap();
+        fs::write(&file, "edited").unwrap();
+        fs::write(repo.0.join("new"), "keep").unwrap();
+        for rebase in [false, true] {
+            let incoming = if rebase { "second" } else { "first" };
+            commit_file(&remote.0, "incoming", incoming);
+            repo.execute(Action::Pull {
+                rebase,
+                smart: true,
+            })
+            .unwrap();
+            assert_eq!(repo.git(&["show", "HEAD:incoming"]).unwrap(), incoming);
+            assert_eq!(repo.git(&["show", ":base"]).unwrap(), "staged");
+            assert_eq!(fs::read_to_string(&file).unwrap(), "edited");
+            assert_eq!(fs::read_to_string(repo.0.join("new")).unwrap(), "keep");
+            assert_eq!(repo.git(&["stash", "list"]).unwrap(), older);
+        }
+        repo.git(&["remote", "remove", "mirror"]).unwrap();
+        assert!(repo.pull(false, true).is_err());
+        assert_eq!(repo.git(&["show", ":base"]).unwrap(), "staged");
+        assert_eq!(fs::read_to_string(file).unwrap(), "edited");
+        assert_eq!(repo.git(&["stash", "list"]).unwrap(), older);
+    }
+
+    #[test]
+    fn smart_pull_resumes_restoration_after_merge_continue_or_rebase_abort() {
+        for rebase in [false, true] {
+            let (remote, local) = tracking_pair();
+            let repo = &local.0;
+            commit_file(repo, "base", "local\n");
+            commit_file(&remote.0, "base", "remote\n");
+            fs::write(repo.0.join("new"), "keep").unwrap();
+            assert!(repo.pull(rebase, true).is_err());
+            let operation = repo.operation().unwrap().unwrap();
+            assert!(!repo.0.join("new").exists());
+            if !rebase {
+                fs::write(repo.0.join("base"), "resolved").unwrap();
+                repo.git(&["add", "base"]).unwrap();
+            }
+            repo.execute(Action::Finish {
+                operation,
+                abort: rebase,
+            })
+            .unwrap();
+            assert_eq!(fs::read_to_string(repo.0.join("new")).unwrap(), "keep");
+            assert!(repo.git(&["stash", "list"]).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn smart_pull_keeps_recovery_stash_on_apply_conflict() {
+        let (remote, local) = tracking_pair();
+        let repo = &local.0;
+        fs::write(repo.0.join("base"), "local\n").unwrap();
+        commit_file(&remote.0, "base", "incoming\n");
+        assert!(repo.pull(false, true).unwrap_err().contains("was kept"));
+        assert_eq!(repo.git(&["show", "stash:base"]).unwrap(), "local\n");
+        assert_eq!(repo.git(&["show", "HEAD:base"]).unwrap(), "incoming\n");
     }
 
     impl Drop for Fixture {

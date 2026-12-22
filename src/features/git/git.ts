@@ -132,7 +132,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       }
       const paused = repos.find(r => (after ? r.root === after.root : !page && explicit) && (r.conflicts.length || r.operation));
       if (paused) {
-        if (after && paused.conflicts.length && ["merge", "pull", "cherryPick", "revert", "range"].includes(after.kind)) {
+        if (after && paused.operation && paused.conflicts.length && ["merge", "pull", "cherryPick", "revert", "range"].includes(after.kind)) {
           notify(`${paused.name} · Resolve conflicts to continue.`);
         }
         branchTrees.delete(paused.root);
@@ -170,10 +170,11 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     const [progress, complete] = operationMessages(kind, args);
     const clear = showStatus(`${repo.name} · ${progress}…`);
     void workspace.run(async () => {
+      let unmergedBranch: string | undefined;
       try {
         const prefix = pathKey(`${repo.root}/`);
         const unstaging = kind === "moveFiles" && "staged" in args && !args.staged;
-        if (!unstaging && !["branches", "fetch", "push", "commit", "rename", "delete"].includes(kind) &&
+        if (!unstaging && !["branches", "fetch", "updateBranch", "push", "commit", "rename", "delete"].includes(kind) &&
           workspace.tabs.some(t => t.entry.backing.kind === "file" && pathKey(t.entry.backing.path).startsWith(prefix) && hasChanges(t))) {
           throw new Error(`Save unsaved files in ${repo.name} before ${progress.toLowerCase()}.`);
         }
@@ -183,7 +184,14 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
         } else await git(repo.root, kind, args);
         notify(`${repo.name} · ${complete}`);
       } catch (error) {
-        report(error);
+        // Git emits this exact diagnostic in the C locale. Other failures
+        // (e.g. a checked-out branch or a failed remote push) must not offer force.
+        const [message] = String(error).split(/\r?\n/, 1);
+        const rejectedBranch = /^error: the branch '(.+)' is not fully merged\.?$/i.exec(message)?.[1];
+        if (kind === "delete" && "remote" in args && args.remote === false &&
+          !("force" in args && args.force) && "name" in args && rejectedBranch && rejectedBranch === args.name) {
+          unmergedBranch = rejectedBranch;
+        } else report(error);
       } finally {
         clear();
         try {
@@ -196,6 +204,11 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
           tree.inert = view.inert = false;
           if (paths !== JSON.stringify(inputs())) schedule();
         }
+      }
+      if (unmergedBranch) {
+        const name = unmergedBranch;
+        confirmAction("Force delete local branch", `${repo.name} · ${name}\n\nGit could not verify that this branch was fully merged. Commits reachable only from this branch may be lost.`,
+          () => run(repo, "delete", { name, remote: false, force: true }));
       }
     });
   };
