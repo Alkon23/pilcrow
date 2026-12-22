@@ -1,20 +1,20 @@
 import { node } from "./git-ui";
-import type { Change, Repository } from "./git-data";
+import type { Change, ChangeGroup, Repository } from "./git-data";
 
-type Group = { repo: Repository; staged: boolean; changes: Change[] };
+type Group = { repo: Repository; kind: ChangeGroup; changes: Change[] };
 type Drag = { id: number; x: number; y: number; group: Group; path: string; badge?: HTMLElement; target?: HTMLElement };
 
 // Pointer capture keeps internal file moves independent of native file drops
 // handled by the Tauri window.
-export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository, paths: string[], staged: boolean) => void) {
+export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository, paths: string[], from: ChangeGroup, to: ChangeGroup) => void) {
   const groups = new WeakMap<HTMLElement, Group>();
   const paths = new Set<string>();
-  let root = "", staged = false, anchor = "";
+  let root = "", kind: ChangeGroup = "unstaged", anchor = "";
   let drag: Drag | undefined;
   let dragged = false;
 
   function same(group: Group) {
-    return root === group.repo.root && staged === group.staged;
+    return root === group.repo.root && kind === group.kind;
   }
 
   function paint() {
@@ -29,7 +29,7 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
   function select(group: Group, path: string, ctrl = false, shift = false) {
     if (!same(group)) {
       root = group.repo.root;
-      staged = group.staged;
+      kind = group.kind;
       paths.clear();
       anchor = "";
     }
@@ -70,7 +70,9 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
     const list = document.elementFromPoint(x, y)?.closest<HTMLElement>(".git-changes");
     const group = list && groups.get(list);
     drag.target?.classList.remove("git-drop");
-    drag.target = list && group && group.repo.root === root && group.staged !== staged ? list : undefined;
+    const allowed = group && group.repo.root === root && group.kind !== kind &&
+      !(kind === "ignored" && group.kind === "staged") && !(group.kind === "ignored" && group.repo.operation);
+    drag.target = allowed ? list : undefined;
     drag.target?.classList.add("git-drop");
   });
   tree.addEventListener("pointerup", event => {
@@ -78,7 +80,7 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
     const { target, group, badge } = drag;
     cancel();
     if (badge && target?.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      move(group.repo, [...paths], !staged);
+      move(group.repo, [...paths], group.kind, groups.get(target)!.kind);
     }
   });
   tree.addEventListener("lostpointercapture", cancel);

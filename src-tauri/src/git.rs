@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, sync::Mutex};
 use std::{
     fs,
     io::Write,
@@ -10,6 +11,7 @@ use tauri::Url;
 use tauri_plugin_opener::OpenerExt;
 
 type GitResult<T> = Result<T, String>;
+static IGNORED_CHANGES_LOCK: Mutex<()> = Mutex::new(());
 
 // Keep command selection native. In particular, paths from status are literal
 // filenames, not Git pathspecs, revisions, or additional command options.
@@ -21,6 +23,7 @@ pub struct Snapshot {
     folder: bool,
     status: String,
     operation: Option<String>,
+    ignored: BTreeSet<String>,
 }
 
 impl Repo {
@@ -136,6 +139,99 @@ impl Repo {
             "--no-renames",
             "-uall",
         ])
+    }
+
+    fn ignored_changes(&self) -> GitResult<BTreeSet<String>> {
+        match fs::read(self.git_dir()?.join("pilcrow-ignored-changes.json")) {
+            Ok(data) => serde_json::from_slice(&data)
+                .map_err(|e| format!("Could not read Pilcrow's ignored changes: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+            Err(e) => Err(format!("Could not read Pilcrow's ignored changes: {e}")),
+        }
+    }
+
+    fn set_ignored(&self, paths: Vec<String>, ignored: bool) -> GitResult<String> {
+        let paths = paths
+            .iter()
+            .map(|path| filename(path))
+            .collect::<GitResult<BTreeSet<_>>>()?;
+        if paths.is_empty() {
+            return Err("Select files to move.".into());
+        }
+        let _lock = IGNORED_CHANGES_LOCK.lock().map_err(|e| e.to_string())?;
+        let mut current = self.ignored_changes()?;
+        if ignored {
+            if self.operation()?.is_some() {
+                return Err("Finish the current Git operation before ignoring changes.".into());
+            }
+            let status = self.status()?;
+            let mut staged = Vec::new();
+            let mut changed = BTreeSet::new();
+            for record in status.split('\0').skip(1) {
+                let Some(path) = record.get(3..) else {
+                    continue;
+                };
+                if !paths.contains(path) {
+                    continue;
+                }
+                let code = &record[..2];
+                if code.contains('U') || matches!(code, "AA" | "DD") {
+                    return Err(format!("Resolve conflicts in {path} before ignoring it."));
+                }
+                changed.insert(path);
+                if code != "??" && !code.starts_with(' ') {
+                    staged.push(path);
+                }
+            }
+            if paths != changed {
+                return Err("Selected files changed. Refresh Git and try again.".into());
+            }
+            if !staged.is_empty() {
+                self.move_files(&staged, false)?;
+            }
+            current.extend(paths.into_iter().map(str::to_owned));
+        } else {
+            current.retain(|path| !paths.contains(path.as_str()));
+        }
+        let bytes = serde_json::to_vec(&current).map_err(|e| e.to_string())?;
+        crate::files::atomic_write(
+            &self.git_dir()?.join("pilcrow-ignored-changes.json"),
+            &bytes,
+        )
+        .map_err(|e| format!("Could not save ignored changes: {e}"))?;
+        Ok(String::new())
+    }
+
+    fn check_stage_paths(&self, paths: &[&str]) -> GitResult<()> {
+        let ignored = self.ignored_changes()?;
+        for &path in paths.iter().filter(|&&path| ignored.contains(path)) {
+            // Conflict resolution must still be able to stage the resolution.
+            if self.git(&["ls-files", "-u", "-z", "--", path])?.is_empty() {
+                return Err(format!("Move {path} out of Ignored before staging it."));
+            }
+        }
+        Ok(())
+    }
+
+    fn move_files(&self, paths: &[&str], staged: bool) -> GitResult<String> {
+        if paths.is_empty() {
+            return Err("Select files to move.".into());
+        }
+        let mut input = String::new();
+        for path in paths {
+            input.push_str(filename(path)?);
+            input.push('\0');
+        }
+        let mut args = if staged {
+            self.check_stage_paths(paths)?;
+            vec!["add"]
+        } else if self.status()?.starts_with("## No commits yet on ") {
+            vec!["rm", "--cached"]
+        } else {
+            vec!["restore", "--staged"]
+        };
+        args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        self.run(&args, Some(&input))
     }
 
     fn diff(&self, path: &str, staged: bool, untracked: bool) -> GitResult<String> {
@@ -273,6 +369,9 @@ impl Repo {
                 before,
                 after,
             } => {
+                if !staged {
+                    self.check_stage_paths(&[filename(&path)?])?;
+                }
                 let diff = self.diff_context(filename(&path)?, staged, untracked, "-U0")?;
                 let patch = line_patch(&diff, staged, start, &before, &after)?;
                 let mut args = vec!["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn"];
@@ -288,6 +387,9 @@ impl Repo {
                 diff,
                 index,
             } => {
+                if !staged {
+                    self.check_stage_paths(&[filename(&path)?])?;
+                }
                 let actual = self.diff(filename(&path)?, staged, untracked)?;
                 if actual != diff {
                     return Err("Diff changed. Reopen the file and try again.".into());
@@ -299,25 +401,8 @@ impl Repo {
                 }
                 self.run(&args, Some(&patch))
             }
-            MoveFiles { paths, staged } => {
-                if paths.is_empty() {
-                    return Err("Select files to move.".into());
-                }
-                let mut input = String::new();
-                for path in paths {
-                    input.push_str(filename(&path)?);
-                    input.push('\0');
-                }
-                let mut args = if staged {
-                    vec!["add"]
-                } else if self.status()?.starts_with("## No commits yet on ") {
-                    vec!["rm", "--cached"]
-                } else {
-                    vec!["restore", "--staged"]
-                };
-                args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-                self.run(&args, Some(&input))
-            }
+            MoveFiles { paths, staged } => self.move_files(&paths.iter().map(String::as_str).collect::<Vec<_>>(), staged),
+            SetIgnored { paths, ignored } => self.set_ignored(paths, ignored),
             RevertFiles { changes } => {
                 for (i, change) in changes.iter().enumerate() {
                     let path = filename(&change.path)?;
@@ -828,6 +913,10 @@ pub enum Action {
         paths: Vec<String>,
         staged: bool,
     },
+    SetIgnored {
+        paths: Vec<String>,
+        ignored: bool,
+    },
     RevertFiles {
         changes: Vec<FileChange>,
     },
@@ -1064,6 +1153,7 @@ pub async fn git_scan(folders: Vec<PathBuf>, files: Vec<PathBuf>) -> GitResult<V
                 folder,
                 status: repo.status()?,
                 operation: repo.operation()?,
+                ignored: repo.ignored_changes()?,
             });
         }
         Ok(snapshots)
@@ -1122,6 +1212,92 @@ mod tests {
         repo.git(&["switch", "-c", "topic", "--track", "mirror/main"])
             .unwrap();
         (remote, local)
+    }
+
+    #[test]
+    fn ignored_changes_unstage_files_without_changing_the_worktree_and_can_be_included_again() {
+        let fixture = Fixture::new();
+        let repo = &fixture.0;
+        let tracked = "notes [1].md";
+        let untracked = "scratch notes.md";
+        commit_file(repo, tracked, "original\n");
+        fs::write(repo.0.join(tracked), "staged\n").unwrap();
+        repo.git(&["add", "--", tracked]).unwrap();
+        fs::write(repo.0.join(tracked), "staged\nlocal edit\n").unwrap();
+        fs::write(repo.0.join(untracked), "scratch\n").unwrap();
+        let paths = vec![tracked.into(), untracked.into()];
+
+        repo.execute(Action::SetIgnored {
+            paths: paths.clone(),
+            ignored: true,
+        })
+        .unwrap();
+        assert_eq!(
+            repo.git(&["show", &format!(":{tracked}")]).unwrap(),
+            "original\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo.0.join(tracked)).unwrap(),
+            "staged\nlocal edit\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo.0.join(untracked)).unwrap(),
+            "scratch\n"
+        );
+        assert!(repo
+            .status()
+            .unwrap()
+            .contains(&format!("?? {untracked}\0")));
+        assert_eq!(
+            Repo(repo.0.clone()).ignored_changes().unwrap(),
+            BTreeSet::from([tracked.into(), untracked.into()])
+        );
+        assert!(repo
+            .move_files(&[tracked, untracked], true)
+            .unwrap_err()
+            .contains("out of Ignored"));
+
+        repo.git(&["add", "--", tracked]).unwrap();
+        assert!(repo.status().unwrap().contains(&format!("M  {tracked}\0")));
+        repo.move_files(&[tracked], false).unwrap();
+        repo.execute(Action::SetIgnored {
+            paths,
+            ignored: false,
+        })
+        .unwrap();
+        assert!(repo.ignored_changes().unwrap().is_empty());
+        repo.move_files(&[tracked, untracked], true).unwrap();
+        assert!(repo
+            .status()
+            .unwrap()
+            .contains(&format!("A  {untracked}\0")));
+    }
+
+    #[test]
+    fn ignored_changes_preserve_first_commit_additions_and_reject_conflicts() {
+        let fixture = Fixture::new();
+        let repo = &fixture.0;
+        let path = "notes";
+        fs::write(repo.0.join(path), "first\n").unwrap();
+        repo.git(&["add", "--", path]).unwrap();
+        let set_ignored = |ignored| {
+            repo.execute(Action::SetIgnored {
+                paths: vec![path.into()],
+                ignored,
+            })
+        };
+        set_ignored(true).unwrap();
+        assert!(repo.status().unwrap().contains("?? notes\0"));
+        set_ignored(false).unwrap();
+        commit_file(repo, path, "first\n");
+        repo.git(&["switch", "-c", "topic"]).unwrap();
+        commit_file(repo, path, "topic\n");
+        repo.git(&["switch", "main"]).unwrap();
+        commit_file(repo, path, "main\n");
+        assert!(repo.git(&["merge", "topic"]).is_err());
+        assert!(set_ignored(true).is_err());
+        assert!(repo.status().unwrap().contains("UU notes\0"));
+        assert!(repo.ignored_changes().unwrap().is_empty());
     }
 
     #[test]

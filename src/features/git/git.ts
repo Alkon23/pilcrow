@@ -1,6 +1,6 @@
 import { attachContextMenu } from "../../shared/context-menu";
 import { attachSidebar } from "../workspace/folder-explorer";
-import { git, openRepositoryInBrowser, scan, type Change, type Repository, type ReviewFile } from "./git-data";
+import { git, openRepositoryInBrowser, scan, type Change, type ChangeGroup, type Repository, type ReviewFile } from "./git-data";
 import { finishReview, readReview, reviewView } from "./git-review";
 import { branches, button, confirmAction, fileButton, group, heading, node, operationMessages, repositoryMenu, row, type BindMenu, type MenuItems, type Run } from "./git-ui";
 import { historyView, newHistory } from "./git-history";
@@ -24,7 +24,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
   const menu = attachContextMenu(el("git-menu"));
   const refreshButton = el("git-refresh") as HTMLButtonElement;
   let spinTimer = 0;
-  const selection = attachChangeSelection(tree, moveFiles);
+  const selection = attachChangeSelection(tree, moveChanges);
   const bind: BindMenu = (target, items, click = true) => {
     target.setAttribute("aria-haspopup", "menu");
     const open = menu.bind(target, () => items);
@@ -174,7 +174,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       try {
         const prefix = pathKey(`${repo.root}/`);
         const unstaging = kind === "moveFiles" && "staged" in args && !args.staged;
-        if (!unstaging && !["branches", "fetch", "updateBranch", "push", "commit", "rename", "delete"].includes(kind) &&
+        if (!unstaging && !["branches", "fetch", "updateBranch", "push", "commit", "rename", "delete", "setIgnored"].includes(kind) &&
           workspace.tabs.some(t => t.entry.backing.kind === "file" && pathKey(t.entry.backing.path).startsWith(prefix) && hasChanges(t))) {
           throw new Error(`Save unsaved files in ${repo.name} before ${progress.toLowerCase()}.`);
         }
@@ -226,6 +226,18 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     if (paths.length) run(repo, "moveFiles", { paths, staged });
   }
 
+  function moveChanges(repo: Repository, paths: string[], from: ChangeGroup, to: ChangeGroup) {
+    if (!paths.length) return;
+    if (from === "ignored" || to === "ignored") run(repo, "setIgnored", { paths, ignored: to === "ignored" });
+    else moveFiles(repo, paths, to === "staged");
+  }
+
+  function changeGroup(repo: Repository, change: Change): ChangeGroup {
+    return change.staged ? "staged" : repo.ignored.has(change.path) ? "ignored" : "unstaged";
+  }
+
+  const changeTitles = { staged: "Staged", unstaged: "Unstaged", ignored: "Ignored" };
+
   function revertFile(repo: Repository, change: Change) {
     const { path, staged, code } = change;
     const detail = code === "?" ? "Move this untracked file to the Recycle Bin."
@@ -235,23 +247,28 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     confirmAction("Revert file", `${repo.name} · ${path}\n\n${detail}`, () => run(repo, "revertFiles", { changes: [change] }));
   }
 
-  function bulkMenu(repo: Repository, changes: Change[], staged: boolean, scope: "all" | "selected"): MenuItems {
+  function bulkMenu(repo: Repository, changes: Change[], kind: ChangeGroup, scope: "all" | "selected"): MenuItems {
     const paths = changes.map(c => c.path);
     const revert = () => {
-      const count = `${changes.length} ${staged ? "staged" : "unstaged"} file${changes.length === 1 ? "" : "s"}`;
+      const count = `${changes.length} ${kind} file${changes.length === 1 ? "" : "s"}`;
       const added = changes.some(c => c.code === "?" || c.code === "A");
       const detail = `Discard changes in ${count} in ${repo.name}?` +
         (added ? " New files will be moved to the Recycle Bin." : "") + `\n\n${paths.join("\n")}`;
       confirmAction(`Revert ${scope}`, detail, () => run(repo, "revertFiles", { changes }));
     };
-    return [
-      [`${staged ? "Unstage" : "Stage"} ${scope}`, () => moveFiles(repo, paths, !staged), !paths.length],
-      [`Revert ${scope}…`, revert, !paths.length],
-    ];
+    const items: MenuItems = kind === "ignored"
+      ? [[`Move ${scope} to Unstaged`, () => moveChanges(repo, paths, kind, "unstaged"), !paths.length]]
+      : [
+        [`${kind === "staged" ? "Unstage" : "Stage"} ${scope}`, () => moveFiles(repo, paths, kind !== "staged"), !paths.length],
+        [`Ignore ${scope}`, () => moveChanges(repo, paths, kind, "ignored"), !paths.length || !!repo.operation],
+      ];
+    items.push([`Revert ${scope}…`, revert, !paths.length]);
+    return items;
   }
 
   function changeRow(repo: Repository, change: Change, list: HTMLElement) {
     const { path, staged, code } = change;
+    const kind = changeGroup(repo, change);
     const deleted = code === "D" || (staged && repo.changes.some(c => c.path === path && !c.staged && c.code === "D"));
     const openFile = () => {
       if (deleted) return;
@@ -280,13 +297,18 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     file.setAttribute("aria-haspopup", "menu");
     menu.bind(file, () => {
       const changes = selected();
-      if (changes.length > 1) return bulkMenu(repo, changes, staged, "selected");
-      return [
+      if (changes.length > 1) return bulkMenu(repo, changes, kind, "selected");
+      const items: MenuItems = [
         ["Open file", openFile, deleted],
         ["Show diff", diff],
-        [staged ? "Unstage file" : "Stage file", () => moveFiles(repo, [path], !staged)],
-        ["Revert file…", () => revertFile(repo, change)],
       ];
+      if (kind === "ignored") items.push(["Move to Unstaged", () => moveChanges(repo, [path], kind, "unstaged")]);
+      else items.push(
+        [staged ? "Unstage file" : "Stage file", () => moveFiles(repo, [path], !staged)],
+        ["Ignore file", () => moveChanges(repo, [path], kind, "ignored"), !!repo.operation],
+      );
+      items.push(["Revert file…", () => revertFile(repo, change)]);
+      return items;
     });
     return file;
   }
@@ -385,11 +407,11 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       if (branchList) {
         details.append(branchList);
       } else {
-        for (const staged of [true, false]) {
-          const changes = repo.changes.filter(change => change.staged === staged);
-          const list = section(`${root}:${staged}`, staged ? "Staged" : "Unstaged", changes.length);
-          selection.group(list, { repo, staged, changes });
-          bind(list.querySelector("summary")!, bulkMenu(repo, changes, staged, "all"), false);
+        for (const kind of ["staged", "unstaged", "ignored"] as const) {
+          const changes = repo.changes.filter(change => changeGroup(repo, change) === kind);
+          const list = section(`${root}:${kind}`, changeTitles[kind], changes.length);
+          selection.group(list, { repo, kind, changes });
+          bind(list.querySelector("summary")!, bulkMenu(repo, changes, kind, "all"), false);
           if (!changes.length) list.append(node("small", "git-empty", "No files"));
           for (const change of changes) list.append(changeRow(repo, change, list));
           details.append(list);
@@ -444,19 +466,23 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
         if (!change) return close();
         target.change = change;
         const { path, staged } = change;
+        const kind = changeGroup(repo, change);
         const options = { path, staged, untracked: change.code === "?" };
         const diff = await git(repo.root, "diff", options);
         if (version !== pageVersion) return;
         const action = staged ? "Unstage" : "Stage";
-        const whole = button(`${action} file`, () => moveFiles(repo, [path], !staged));
+        const whole = kind === "ignored"
+          ? button("Move to Unstaged", () => moveChanges(repo, [path], kind, "unstaged"))
+          : button(`${action} file`, () => moveFiles(repo, [path], !staged));
         const content = node("div", "git-scroll");
         const [header, ...hunks] = diff.split("\n@@ ");
         if (!hunks.length) content.append(node("pre", "", header || "No text changes."));
         hunks.forEach((hunk, index) => {
           const [range, ...lines] = hunk.split("\n");
           const patch = node("section", "git-hunk");
-          patch.append(row(node("code", "", `@@ ${range}`), button(`${action} hunk`,
-            () => run(repo, "hunk", { ...options, diff, index }))));
+          const header = row(node("code", "", `@@ ${range}`));
+          if (kind !== "ignored") header.append(button(`${action} hunk`, () => run(repo, "hunk", { ...options, diff, index })));
+          patch.append(header);
           const code = node("pre");
           for (const line of lines) {
             if (line) code.append(node("span", line.startsWith("+") ? "git-added" : line.startsWith("-") ? "git-deleted" : "", line));
@@ -465,7 +491,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
           content.append(patch);
         });
         const revert = button("Revert file…", () => revertFile(repo, change));
-        view.replaceChildren(heading(path, `${repo.name} · ${staged ? "Staged" : "Unstaged"}`, revert, whole), content);
+        view.replaceChildren(heading(path, `${repo.name} · ${changeTitles[kind]}`, revert, whole), content);
         if (!switchingDiff) renderTree();
       }
     } catch (error) {

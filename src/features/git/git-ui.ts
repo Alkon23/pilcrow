@@ -67,6 +67,10 @@ export function operationMessages(kind: string, args: object): [string, string] 
   const count = "paths" in args && Array.isArray(args.paths) ? args.paths.length
     : "changes" in args && Array.isArray(args.changes) ? args.changes.length : 1;
   const files = `${count} file${count === 1 ? "" : "s"}`;
+  if (kind === "setIgnored") {
+    const group = "ignored" in args && args.ignored ? "Ignored" : "Unstaged";
+    return [`Moving ${files} to ${group}`, `${files} moved to ${group}`];
+  }
   if (kind === "moveFiles" || kind === "hunk") {
     const stage = "staged" in args && (kind === "hunk" ? !args.staged : args.staged);
     const target = kind === "hunk" ? "hunk" : files;

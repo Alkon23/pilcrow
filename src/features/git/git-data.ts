@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
-type Snapshot = { root: string; folder: boolean; status: string; operation: string | null };
+type Snapshot = { root: string; folder: boolean; status: string; operation: string | null; ignored?: string[] };
 export type Change = { path: string; code: string; staged: boolean };
+export type ChangeGroup = "staged" | "unstaged" | "ignored";
 export type Repository = ReturnType<typeof repository>;
 
 export function repository(snapshot: Snapshot) {
@@ -20,7 +21,7 @@ export function repository(snapshot: Snapshot) {
     }
   }
   return {
-    ...snapshot, branch, changes, conflicts, name: snapshot.root.split(/[\\/]/).pop()!,
+    ...snapshot, branch, changes, conflicts, ignored: new Set(snapshot.ignored), name: snapshot.root.split(/[\\/]/).pop()!,
     ahead: Number(header.match(/ahead (\d+)/)?.[1] ?? 0),
     behind: Number(header.match(/behind (\d+)/)?.[1] ?? 0),
   };
