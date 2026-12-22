@@ -90,6 +90,38 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   background: var(--surface);
 }
 .toolbar-panel button { text-align: left; }
+.toolbar-panel hr { margin: 3px 6px; border: 0; border-top: 1px solid var(--divider); }
+.toolbar-panel button[aria-pressed] {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 24px;
+}
+.toolbar-panel button[aria-pressed]::before,
+.toolbar-panel button[aria-pressed]::after {
+  grid-area: 1 / 2;
+  justify-self: center;
+}
+.toolbar-panel button[aria-pressed]::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 3px;
+  background: var(--control);
+}
+.toolbar-panel button[aria-pressed="true"]::before {
+  background: var(--accent-fill);
+  border-color: transparent;
+}
+.toolbar-panel button[aria-pressed="true"]::after {
+  content: "";
+  width: 3px;
+  height: 7px;
+  border: solid var(--on-accent);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
 .toolbar-panel button:has(> kbd:not([hidden])), #about-menu > a {
   display: flex;
   align-items: center;
@@ -494,9 +526,7 @@ dialog small, .muted { display: block; color: var(--muted); }
 .dialog-heading { justify-content: space-between; }
 .dialog-heading h1 { margin: 0; }
 .dialog-actions { flex-wrap: wrap; justify-content: flex-end; margin-top: 12px; }
-.settings-tools { justify-content: flex-start; }
 .editor-font-settings { display: grid; grid-template-columns: minmax(0, 1fr) 80px; gap: 12px; }
-.settings-submit { margin-top: 20px; }
 .spacer { flex: 1; }
 .form-error:empty { display: none; }
 .shortcut-rows { max-height: 48dvh; overflow-y: auto; padding: 4px; }

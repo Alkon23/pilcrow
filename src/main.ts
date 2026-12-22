@@ -23,7 +23,7 @@ import { attachPreviewScroll } from "./features/langs/markdown/preview-scroll";
 import { attachFolderExplorer } from "./features/workspace/folder-explorer";
 import { attachGit } from "./features/git/git";
 import { attachLineMarkers } from "./features/git/line-markers";
-import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type Tab } from "./features/workspace/workspace";
+import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type SettingsChange, type Tab } from "./features/workspace/workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
 import "@fontsource/dm-mono/latin-400.css";
@@ -68,8 +68,7 @@ const saveButton = byId<HTMLButtonElement>("save");
 const saveAsButton = byId<HTMLButtonElement>("save-as");
 const findButton = byId<HTMLButtonElement>("find");
 const retryButton = byId<HTMLButtonElement>("retry");
-const settings = byId<HTMLDialogElement>("settings-dialog");
-const settingsForm = byId<HTMLFormElement>("settings-form");
+const draftFolderInput = byId<HTMLInputElement>("draft-folder");
 const editorFontFamilySelect = byId<HTMLSelectElement>("editor-font-family");
 const editorFontCustomInput = byId<HTMLInputElement>("editor-font-custom");
 const editorFontSizeInput = byId<HTMLInputElement>("editor-font-size");
@@ -935,18 +934,17 @@ function bindToolbarDropdown(id: string, beforeOpen?: () => void) {
     if (event.target instanceof Node && !actions.contains(event.target)) close();
   });
   panel.addEventListener("click", (event) => {
-    if (event.target instanceof Element && event.target.closest("button, a[href]")) {
+    if (event.target instanceof Element && event.target.closest("button:not([aria-pressed]), a[href]")) {
       close(panel.contains(document.activeElement));
     }
   }, { capture: true });
 
-  return close;
 }
 
 const recentDocuments = byId("recent-documents");
 const recentItems = byId("recent-items");
 
-const closeFileMenu = bindToolbarDropdown("file", () => {
+bindToolbarDropdown("file", () => {
   recentDocuments.hidden = workspace.recentDocuments.length === 0;
   recentItems.replaceChildren(...workspace.recentDocuments.map((path) => {
     const button = document.createElement("button");
@@ -960,7 +958,34 @@ const closeFileMenu = bindToolbarDropdown("file", () => {
     return button;
   }));
 });
-const closeAboutMenu = bindToolbarDropdown("about");
+bindToolbarDropdown("about");
+
+const settingButtons = {
+  autoSave: byId("auto-save"),
+  lineWrapping: byId("line-wrapping"),
+  showMinimap: byId("show-minimap"),
+  autocomplete: byId("autocomplete"),
+  autoUpdate: byId("auto-update"),
+};
+function syncSettingButtons() {
+  for (const [key, button] of Object.entries(settingButtons)) {
+    button.setAttribute("aria-pressed", String(workspace.config[key]));
+  }
+}
+bindToolbarDropdown("tools", syncSettingButtons);
+bindToolbarDropdown("settings", syncSettingButtons);
+for (const [key, button] of Object.entries(settingButtons)) {
+  // Keep mouse users' focus in the editor so leaving the menu dismisses it.
+  button.onmousedown = (event) => event.preventDefault();
+  button.onclick = () => {
+    void workspace.run(async () => {
+      await workspace.saveConfig({ [key]: !workspace.config[key] });
+      syncSettingButtons();
+      if (key === "autoUpdate") scheduleUpdateCheck();
+      else render();
+    });
+  };
+}
 
 for (const [id, label] of [["github-link", "GitHub"], ["dev-tools-link", "Dev Tools"]]) {
   const link = byId<HTMLAnchorElement>(id);
@@ -1027,8 +1052,7 @@ window.addEventListener("keydown", (event) => {
   const field = event.target instanceof HTMLInputElement && event.target.closest(".cm-search") ? event.target.name : "";
   const scope = field === "search" ? "find-input" : field === "replace" ? "replace-input" : null;
   if (runScopeHandlers(view, event, "application")) {
-    closeFileMenu();
-    closeAboutMenu();
+    dismissToolbarDropdown?.();
   } else {
     if (gitPanel.visible) return;
     const tableScope = csvTable.shortcutScope(event.target);
@@ -1075,54 +1099,53 @@ async function loadEditorFontFamilies() {
   }
 }
 
-byId("settings").onclick = () => {
-  byId<HTMLInputElement>("auto-update").checked = workspace.config.autoUpdate;
-  byId<HTMLInputElement>("auto-save").checked = workspace.config.autoSave;
-  byId<HTMLInputElement>("line-wrapping").checked = workspace.config.lineWrapping;
-  byId<HTMLInputElement>("show-minimap").checked = workspace.config.showMinimap;
-  byId<HTMLInputElement>("autocomplete").checked = workspace.config.autocomplete;
+function bindSettingsDialog(id: string, prepare: () => void, changes: () => SettingsChange) {
+  const dialog = byId<HTMLDialogElement>(`${id}-dialog`);
+  const form = byId<HTMLFormElement>(`${id}-form`);
+  const message = byId(`${id}-error`);
+  byId(`edit-${id}`).onclick = () => {
+    message.textContent = "";
+    prepare();
+    dialog.showModal();
+  };
+  dialog.addEventListener("cancel", (event) => { if (form.inert) event.preventDefault(); });
+  byId(`cancel-${id}`).onclick = () => { if (!form.inert) dialog.close(); };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (form.inert) return;
+    const change = changes();
+    form.inert = true;
+    message.textContent = "";
+    void workspace.run(async () => {
+      try {
+        await workspace.saveConfig(change);
+        render();
+        dialog.close();
+      } catch (error) {
+        message.textContent = String(error);
+      } finally {
+        form.inert = false;
+      }
+    });
+  };
+}
+
+bindSettingsDialog("font", () => {
   setEditorFontOptions([], workspace.config.editorFontFamily);
   editorFontFamilySelect.hidden = false;
   editorFontCustomInput.hidden = true;
   byId("editor-font-hint").hidden = true;
   editorFontSizeInput.value = String(workspace.editorFontSize);
-  byId<HTMLInputElement>("draft-folder").value = workspace.config.draftFolder;
-  byId("settings-error").textContent = "";
-  settings.showModal();
   void loadEditorFontFamilies();
-};
-settings.addEventListener("cancel", (event) => { if (settingsForm.inert) event.preventDefault(); });
-byId("cancel-settings").onclick = () => { if (!settingsForm.inert) settings.close(); };
+}, () => ({
+  editorFontFamily: editorFontFamilySelect.hidden ? editorFontCustomInput.value.trim() : editorFontFamilySelect.value,
+  editorFontSize: editorFontSizeInput.valueAsNumber,
+}));
+bindSettingsDialog("draft", () => {
+  draftFolderInput.value = workspace.config.draftFolder;
+}, () => ({ draftFolder: draftFolderInput.value.trim() }));
 byId("edit-theme").onclick = () => themeEditor.open();
 byId("edit-shortcuts").onclick = () => shortcuts.open();
-settingsForm.onsubmit = (event) => {
-  event.preventDefault();
-  if (settingsForm.inert) return;
-  settingsForm.inert = true;
-  byId("settings-error").textContent = "";
-  void workspace.run(async () => {
-    try {
-      await workspace.saveConfig({
-        ...workspace.config,
-        autoUpdate: byId<HTMLInputElement>("auto-update").checked,
-        autoSave: byId<HTMLInputElement>("auto-save").checked,
-        lineWrapping: byId<HTMLInputElement>("line-wrapping").checked,
-        showMinimap: byId<HTMLInputElement>("show-minimap").checked,
-        autocomplete: byId<HTMLInputElement>("autocomplete").checked,
-        editorFontFamily: editorFontFamilySelect.hidden ? editorFontCustomInput.value.trim() : editorFontFamilySelect.value,
-        editorFontSize: editorFontSizeInput.valueAsNumber,
-        draftFolder: byId<HTMLInputElement>("draft-folder").value.trim(),
-      });
-      render();
-      scheduleUpdateCheck();
-      settings.close();
-    } catch (error) {
-      byId("settings-error").textContent = String(error);
-    } finally {
-      settingsForm.inert = false;
-    }
-  });
-};
 
 function setBusy(value: boolean) {
   busy = value;

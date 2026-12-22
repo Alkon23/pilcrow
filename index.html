@@ -24,7 +24,26 @@
         </div>
       </div>
       <button id="find" type="button" disabled>Find</button>
-      <button id="settings" type="button">Settings</button>
+      <div id="tools-actions" class="toolbar-dropdown">
+        <button id="tools-toggle" type="button" aria-controls="tools-menu" aria-expanded="false">Tools</button>
+        <div id="tools-menu" class="toolbar-panel" role="group" aria-labelledby="tools-toggle" hidden>
+          <button id="auto-save" type="button" aria-pressed="false" title="Save edits to named files after a brief pause.">Auto-save</button>
+          <button id="line-wrapping" type="button" aria-pressed="false" title="Wrap text on screen without changing the file.">Wrap long lines</button>
+          <button id="show-minimap" type="button" aria-pressed="false" title="Click or drag the document overview to scroll.">Show minimap</button>
+          <button id="autocomplete" type="button" aria-pressed="false" title="Suggest language keywords, snippets, and words from the current document.">Autocomplete</button>
+        </div>
+      </div>
+      <div id="settings-actions" class="toolbar-dropdown">
+        <button id="settings-toggle" type="button" aria-controls="settings-menu" aria-expanded="false">Settings</button>
+        <div id="settings-menu" class="toolbar-panel" role="group" aria-labelledby="settings-toggle" hidden>
+          <button id="auto-update" type="button" aria-pressed="false" title="Check for new releases in the background.">Auto-update</button>
+          <hr>
+          <button id="edit-font" type="button">Editor font…</button>
+          <button id="edit-draft" type="button">Draft folder…</button>
+          <button id="edit-theme" type="button">Edit theme…</button>
+          <button id="edit-shortcuts" type="button">Shortcuts…</button>
+        </div>
+      </div>
       <div id="about-actions" class="toolbar-dropdown">
         <button id="about-toggle" type="button" aria-controls="about-menu" aria-expanded="false">About</button>
         <div id="about-menu" class="toolbar-panel" role="group" aria-labelledby="about-toggle" hidden>
@@ -207,29 +226,9 @@
         </div>
       </form>
     </dialog>
-    <dialog id="settings-dialog" aria-labelledby="settings-title">
-      <form id="settings-form">
-        <h1 id="settings-title">Settings</h1>
-        <label class="toggle-row">
-          <span><strong>Auto-update</strong><small>Check for new releases in the background.</small></span>
-          <input id="auto-update" type="checkbox">
-        </label>
-        <label class="toggle-row">
-          <span><strong>Auto-save</strong><small>Save edits to named files after a brief pause.</small></span>
-          <input id="auto-save" type="checkbox">
-        </label>
-        <label class="toggle-row">
-          <span><strong>Wrap long lines</strong><small>Wrap text on screen without changing the file.</small></span>
-          <input id="line-wrapping" type="checkbox">
-        </label>
-        <label class="toggle-row">
-          <span><strong>Show minimap</strong><small>Click or drag the document overview to scroll.</small></span>
-          <input id="show-minimap" type="checkbox">
-        </label>
-        <label class="toggle-row">
-          <span><strong>Autocomplete</strong><small>Suggest language keywords, snippets, and words from the current document.</small></span>
-          <input id="autocomplete" type="checkbox">
-        </label>
+    <dialog id="font-dialog" aria-labelledby="font-title">
+      <form id="font-form">
+        <h1 id="font-title">Editor font</h1>
         <div class="editor-font-settings">
           <div class="field">
             <strong id="editor-font-label">Editor font family</strong>
@@ -243,18 +242,24 @@
             <input id="editor-font-size" type="number" step="1" required>
           </label>
         </div>
+        <p id="font-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="cancel-font" type="button">Cancel</button>
+          <button class="primary" type="submit">Apply</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="draft-dialog" aria-labelledby="draft-title">
+      <form id="draft-form">
+        <h1 id="draft-title">Draft folder</h1>
         <label class="field" for="draft-folder">
-          <strong>Draft folder</strong>
+          <strong>Folder path</strong>
           <input id="draft-folder" required aria-describedby="draft-hint" autocomplete="off">
           <small id="draft-hint">Relative to ~/.pilcrow. Open drafts stay in their original folder.</small>
         </label>
-        <p id="settings-error" class="form-error" role="alert"></p>
-        <div class="dialog-actions settings-tools">
-          <button id="edit-theme" type="button">Edit theme…</button>
-          <button id="edit-shortcuts" type="button">Shortcuts…</button>
-        </div>
-        <div class="dialog-actions settings-submit">
-          <button id="cancel-settings" type="button">Cancel</button>
+        <p id="draft-error" class="form-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="cancel-draft" type="button">Cancel</button>
           <button class="primary" type="submit">Apply</button>
         </div>
       </form>

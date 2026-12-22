@@ -31,6 +31,10 @@ export type Config = {
   indentationByLanguage: Record<string, unknown>;
   [key: string]: unknown;
 };
+export type SettingsChange = Partial<Pick<Config,
+  "autoUpdate" | "autoSave" | "lineWrapping" | "showMinimap" | "autocomplete" |
+  "editorFontFamily" | "editorFontSize" | "draftFolder"
+>>;
 export type Tab = {
   entry: Entry;
   state: EditorState | null;
@@ -611,12 +615,18 @@ export class Workspace {
     if (this.pendingEditorFontSize === size) this.pendingEditorFontSize = undefined;
   }
 
-  async saveConfig(config: Config): Promise<void> {
-    await invoke("validate_draft_folder", { folder: config.draftFolder });
-    await this.writeConfig(config);
-    this.pendingEditorFontSize = undefined;
-    window.clearTimeout(this.editorFontSizeTimer);
-    for (const tab of this.tabs) this.scheduleAutoSave(tab);
+  async saveConfig(change: SettingsChange): Promise<void> {
+    if (change.draftFolder !== undefined) {
+      await invoke("validate_draft_folder", { folder: change.draftFolder });
+    }
+    await this.writeConfig({ ...this.config, ...change });
+    if (change.editorFontSize !== undefined) {
+      this.pendingEditorFontSize = undefined;
+      window.clearTimeout(this.editorFontSizeTimer);
+    }
+    if (change.autoSave !== undefined) {
+      for (const tab of this.tabs) this.scheduleAutoSave(tab);
+    }
   }
 
   indentationFor(language: LanguageId): Indentation {
