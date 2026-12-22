@@ -962,6 +962,7 @@ bindToolbarDropdown("about");
 
 const settingButtons = {
   autoSave: byId("auto-save"),
+  autoFetch: byId("auto-fetch"),
   lineWrapping: byId("line-wrapping"),
   showMinimap: byId("show-minimap"),
   autocomplete: byId("autocomplete"),

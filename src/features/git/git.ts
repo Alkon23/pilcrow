@@ -36,6 +36,9 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
   let activeRoot = "";
   let generation = 0, pageVersion = 0;
   let busy = false, paths = "", timer = 0;
+  let fetchedOnOpen = false;
+  let fetchRequested = false;
+  const fetching = new Map<string, Promise<string>>();
   const branchTrees = new Set<string>();
   const branchPanels = new Map<string, { repo: Repository; content?: HTMLElement }>();
   const expanded = new Map<string, boolean>();
@@ -74,12 +77,16 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     sidebar(open);
     toggle.setAttribute("aria-expanded", String(open));
     menu.close(false);
-    if (open) void refresh(true);
+    if (open) {
+      if (!fetchedOnOpen && workspace.config.autoFetch) fetchRequested = true;
+      void refresh(true);
+    }
   }
   toggle.onclick = () => show(panel.hidden);
   el("folders").addEventListener("sidebar-open", () => show(false));
   refreshButton.onclick = async () => {
     if (busy) return;
+    fetchRequested = workspace.config.autoFetch;
     refreshMarkers();
     window.clearTimeout(timer);
     window.clearTimeout(spinTimer);
@@ -105,7 +112,34 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     timer = window.setTimeout(() => void refresh(false), 350);
   }
 
-  async function refresh(explicit: boolean, after?: { root: string; kind: string }) {
+  function fetchRepository(root: string) {
+    const key = pathKey(root);
+    const pending = fetching.get(key);
+    if (pending) return pending;
+    const request = git(root, "fetch").finally(() => fetching.delete(key));
+    fetching.set(key, request);
+    return request;
+  }
+
+  async function fetchRepositories(targets: Repository[]) {
+    const clear = showStatus("Fetching Git updates…");
+    try {
+      const results = await Promise.allSettled(targets.map(repo => fetchRepository(repo.root)));
+      const failures = results.flatMap((result, i) => result.status === "rejected"
+        ? [`${targets[i].name}: ${String(result.reason)}`] : []);
+      // Re-scan local refs without requesting another fetch or blocking the workspace queue.
+      const refreshed = await refresh(false);
+      if (failures.length) {
+        report(`Auto-fetch failed · ${failures.join(" · ")}`);
+        return false;
+      }
+      return refreshed;
+    } finally {
+      clear();
+    }
+  }
+
+  async function refresh(explicit: boolean, after?: { root: string; kind: string }): Promise<boolean | undefined> {
     if (busy && !after) return;
     const version = ++generation;
     const { folders, files } = inputs();
@@ -150,6 +184,13 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       }
       if (version === generation) {
         renderTree();
+        if (fetchRequested && !busy) {
+          fetchRequested = false;
+          if (workspace.config.autoFetch && repos.length) {
+            fetchedOnOpen = true;
+            return fetchRepositories(repos);
+          }
+        }
         return true;
       }
     } catch (error) {
@@ -181,7 +222,8 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
         if (kind === "finish") {
           await finishReview(repo, reviews.get(repo.root) ?? [], "abort" in args && !!args.abort);
           reviews.delete(repo.root);
-        } else await git(repo.root, kind, args);
+        } else if (kind === "fetch") await fetchRepository(repo.root);
+        else await git(repo.root, kind, args);
         notify(`${repo.name} · ${complete}`);
       } catch (error) {
         // Git emits this exact diagnostic in the C locale. Other failures

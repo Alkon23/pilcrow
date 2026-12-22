@@ -22,6 +22,7 @@ export type Config = {
   version: 1;
   autoUpdate: boolean;
   autoSave: boolean;
+  autoFetch: boolean;
   draftFolder: string;
   lineWrapping: boolean;
   showMinimap: boolean;
@@ -32,7 +33,7 @@ export type Config = {
   [key: string]: unknown;
 };
 export type SettingsChange = Partial<Pick<Config,
-  "autoUpdate" | "autoSave" | "lineWrapping" | "showMinimap" | "autocomplete" |
+  "autoUpdate" | "autoSave" | "autoFetch" | "lineWrapping" | "showMinimap" | "autocomplete" |
   "editorFontFamily" | "editorFontSize" | "draftFolder"
 >>;
 export type Tab = {
@@ -60,7 +61,7 @@ type Hooks = {
 
 const defaultFormat: TextFormat = { encoding: "utf8", lineEnding: "lf" };
 const defaultConfig: Config = {
-  version: 1, autoUpdate: true, autoSave: false, draftFolder: "drafts", indentationByLanguage: {}, lineWrapping: false,
+  version: 1, autoUpdate: true, autoSave: false, autoFetch: false, draftFolder: "drafts", indentationByLanguage: {}, lineWrapping: false,
   showMinimap: false, autocomplete: true, editorFontFamily: "", editorFontSize: 14,
 };
 const validId = /^[a-f\d-]{36}$/i;
@@ -94,6 +95,7 @@ function readConfig(value: unknown): Config {
     ...config,
     version: 1,
     autoSave: config.autoSave === true,
+    autoFetch: config.autoFetch === true,
     autoUpdate: config.autoUpdate !== false,
     lineWrapping: config.lineWrapping === true,
     showMinimap: config.showMinimap === true,
