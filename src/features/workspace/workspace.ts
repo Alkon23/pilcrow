@@ -3,10 +3,13 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { EditorSelection, type EditorState } from "@codemirror/state";
 import { detectLanguage, isLanguage, type LanguageId } from "../langs/languages";
 
+import { isRasterPath, readRasterImage, type RasterImage } from "./raster-image";
+
 type Draft = { kind: "draft"; folder: string };
 type NamedFile = { kind: "file"; path: string };
 type Backing = Draft | NamedFile;
-type Entry = { id: string; label: string; language?: LanguageId; backing: Backing };
+type Entry = { id: string; label: string; language?: LanguageId; backing: Backing; raster?: true };
+export type SvgView = "text" | "split" | "preview";
 type TextFormat = {
   encoding: "utf8" | "utf8Bom" | "utf16Le" | "utf16Be";
   lineEnding: "lf" | "crlf" | "cr";
@@ -41,6 +44,8 @@ export type Tab = {
   state: EditorState | null;
   error: string | null;
   preview: boolean;
+  svgView: SvgView;
+  image: RasterImage | null;
   revision: number;
   savedRevision: number;
   backupRevision: number;
@@ -114,7 +119,7 @@ function readSession(value: unknown): Session {
   const ids = new Set<string>();
   const tabs: Entry[] = [];
   for (const raw of Array.isArray(data.tabs) ? data.tabs : []) {
-    const { id, label, language } = record(raw);
+    const { id, label, language, raster } = record(raw);
     const { kind, folder, path } = record(record(raw).backing);
     if (typeof id !== "string" || !validId.test(id) || ids.has(id) || typeof label !== "string") continue;
     let backing: Backing;
@@ -122,7 +127,10 @@ function readSession(value: unknown): Session {
     else if (kind === "file" && typeof path === "string") backing = { kind, path };
     else continue;
     ids.add(id);
-    tabs.push({ id, label, backing, language: isLanguage(language) ? language : undefined });
+    tabs.push({
+      id, label, backing, language: isLanguage(language) ? language : undefined,
+      raster: backing.kind === "file" && raster === true ? true : undefined,
+    });
   }
   const folders = new Map<string, string>();
   for (const path of Array.isArray(data.folders) ? data.folders : []) {
@@ -134,7 +142,7 @@ function readSession(value: unknown): Session {
 
 function makeTab(entry: Entry): Tab {
   return {
-    entry, state: null, error: null, preview: false,
+    entry, state: null, error: null, preview: false, svgView: "text", image: null,
     revision: 0, savedRevision: 0, backupRevision: 0,
     fingerprint: null, format: defaultFormat, conflict: false,
   };
@@ -371,7 +379,7 @@ export class Workspace {
       this.hooks.notify(`Moved to the Recycle Bin, but could not save the session: ${error}`, true);
     }
     this.hooks.changed();
-    if (next && !next.state && !next.error) await this.loadTab(next);
+    if (next && !next.error) await this.loadTab(next);
     return result.parent;
   }
 
@@ -386,12 +394,21 @@ export class Workspace {
       try {
         const existing = this.findFile(path);
         if (existing) {
-          const retry = !existing.state && Boolean(existing.error);
+          const retry = Boolean(existing.error);
           await this.select(existing);
           if (retry) await this.loadTab(existing);
-          if (existing.state && existing.entry.backing.kind === "file") {
+          if ((existing.state || existing.image) && existing.entry.backing.kind === "file") {
             await this.rememberDocument(existing.entry.backing.path);
           }
+          continue;
+        }
+        if (isRasterPath(path)) {
+          const tab = makeTab({
+            id: crypto.randomUUID(), label: pathName(path), backing: { kind: "file", path }, raster: true,
+          });
+          await this.append(tab);
+          await this.loadTab(tab);
+          if (tab.image) await this.rememberDocument(path);
           continue;
         }
         const file = await invoke<OpenedText>("open_text", { path });
@@ -429,12 +446,13 @@ export class Workspace {
     if (!this.tabs.includes(tab)) return;
     this.active = tab;
     this.hooks.changed();
-    if (!tab.state && !tab.error) await this.loadTab(tab);
+    if (!tab.error) await this.loadTab(tab);
     await this.persist();
   }
 
   async loadTab(tab: Tab): Promise<void> {
-    if (tab.state) return;
+    if (tab.state || tab.image) return;
+    if (tab.entry.raster) return this.reloadImage(tab);
     tab.error = null;
     this.hooks.changed();
     try {
@@ -472,6 +490,21 @@ export class Workspace {
     }
   }
 
+  async reloadImage(tab: Tab, force = false): Promise<void> {
+    const { backing, raster } = tab.entry;
+    if (!raster || backing.kind !== "file" || !this.tabs.includes(tab)) return;
+    const previous = tab.image;
+    const previousError = tab.error;
+    try {
+      tab.image = await readRasterImage(backing.path, force ? null : previous);
+      tab.error = null;
+    } catch (error) {
+      tab.image = null;
+      tab.error = String(error);
+    }
+    if (tab.image !== previous || tab.error !== previousError) this.hooks.changed();
+  }
+
   private setContents(tab: Tab, data: Recovery): void {
     tab.state = this.hooks.makeState(data.text);
     tab.fingerprint = data.fingerprint;
@@ -479,8 +512,8 @@ export class Workspace {
   }
 
   filePaths(affectedPaths?: string[]): string[] {
-    const files = this.tabs.flatMap(({ entry: { backing }, state }) =>
-      backing.kind === "file" && state ? [backing.path] : [],
+    const files = this.tabs.flatMap(({ entry: { backing, raster }, state, image, error }) =>
+      backing.kind === "file" && (state || image || (raster && error)) ? [backing.path] : [],
     );
     if (!affectedPaths) return files;
     const affected = affectedPaths.map(pathKey);
@@ -493,8 +526,13 @@ export class Workspace {
   async refreshFiles(paths: Set<string> | null): Promise<void> {
     for (const tab of this.tabs) {
       const { backing } = tab.entry;
-      if (backing.kind !== "file" || !tab.state) continue;
+      if (backing.kind !== "file") continue;
       if (paths && !paths.has(backing.path)) continue;
+      if (tab.entry.raster) {
+        if (tab.image || tab.error) await this.reloadImage(tab);
+        continue;
+      }
+      if (!tab.state) continue;
 
       let file: OpenedText | null;
       try {
@@ -730,7 +768,7 @@ export class Workspace {
 
   async closeTab(tab: Tab): Promise<void> {
     if (!this.tabs.includes(tab)) return;
-    if (!tab.state && !tab.error) await this.loadTab(tab);
+    if (!tab.entry.raster && !tab.error) await this.loadTab(tab);
     if (hasChanges(tab)) {
       await this.backup(tab);
       const choice = await this.hooks.ask(
@@ -751,7 +789,7 @@ export class Workspace {
     this.active = next;
     if (tab.state) await this.removeRecord(tab);
     this.hooks.changed();
-    if (next && !next.state && !next.error) await this.loadTab(next);
+    if (next && !next.error) await this.loadTab(next);
   }
 
   private async removeRecord(tab: Tab): Promise<void> {

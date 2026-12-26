@@ -147,6 +147,7 @@ fn main() {
             files::rename_folder_item,
             files::show_in_file_explorer,
             files::trash_folder_item,
+            files::open_image,
             files::open_text,
             files::refresh_text,
             file_watch::watch_files,

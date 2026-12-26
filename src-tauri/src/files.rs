@@ -959,6 +959,29 @@ pub(crate) fn recycle(_path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn open_image(path: PathBuf) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes =
+            read_bytes(&path).map_err(|error| message("Could not open image", &path, error))?;
+        let supported = bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+            || bytes.starts_with(b"\xff\xd8\xff")
+            || bytes.starts_with(b"GIF87a")
+            || bytes.starts_with(b"GIF89a")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"));
+        if !supported {
+            return Err(message(
+                "Could not open image",
+                &path,
+                "expected a PNG, JPEG, GIF, or WebP image",
+            ));
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn open_text(path: PathBuf) -> Result<OpenedText, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (bytes, fingerprint) = read_snapshot(&path)?;

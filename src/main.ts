@@ -21,9 +21,10 @@ import { fileIcon } from "./shared/file-icon";
 import { attachMinimap } from "./features/minimap";
 import { attachPreviewScroll } from "./features/langs/markdown/preview-scroll";
 import { attachFolderExplorer } from "./features/workspace/folder-explorer";
+import { attachImagePreview } from "./features/workspace/image-preview";
 import { attachGit } from "./features/git/git";
 import { attachLineMarkers } from "./features/git/line-markers";
-import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type SettingsChange, type Tab } from "./features/workspace/workspace";
+import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type LaunchPath, type SettingsChange, type SvgView, type Tab } from "./features/workspace/workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
 import "@fontsource/dm-mono/latin-400.css";
@@ -61,9 +62,13 @@ const languageResults = byId<HTMLSelectElement>("language-results");
 const indentationSelect = byId<HTMLSelectElement>("indentation");
 const documentPanes = byId("document-panes");
 const preview = byId("preview");
+const previewLabel = byId("preview-label");
 const previewBody = byId("preview-body");
 const previewDivider = byId("preview-divider");
 const previewToggle = byId<HTMLButtonElement>("preview-toggle");
+const svgViews = byId("svg-views");
+const svgViewButtons = svgViews.querySelectorAll<HTMLButtonElement>("[data-svg-view]");
+const imagePane = byId("image-preview");
 const saveButton = byId<HTMLButtonElement>("save");
 const saveAsButton = byId<HTMLButtonElement>("save-as");
 const findButton = byId<HTMLButtonElement>("find");
@@ -160,6 +165,10 @@ const lineMarkers = attachLineMarkers(view, highlight, minimap.refresh, async ch
 });
 const previewScroll = attachPreviewScroll(view, preview, previewBody);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
+const imagePreview = attachImagePreview(imagePane, () => {
+  const tab = workspace.active;
+  if (tab?.entry.raster) void workspace.run(() => workspace.reloadImage(tab, true));
+});
 const csvTable = attachCsvTable({
   changed: render,
   edit(doc, change, rowAction) {
@@ -531,7 +540,7 @@ function renderTabs() {
       name.className = "tab-name";
       name.id = `tab-${tab.entry.id}`;
       name.setAttribute("role", "tab");
-      name.setAttribute("aria-controls", "editor-pane");
+      name.setAttribute("aria-controls", "document-panes");
       name.onclick = () => void workspace.run(() => workspace.select(tab));
       tabMenu.bind(item, () => {
         const backing = tab.entry.backing;
@@ -555,15 +564,15 @@ function renderTabs() {
     updateTab(tab);
   }
   if (workspace.active) {
-    editorPane.setAttribute("aria-labelledby", `tab-${workspace.active.entry.id}`);
+    documentPanes.setAttribute("aria-labelledby", `tab-${workspace.active.entry.id}`);
     tabElements.get(workspace.active)?.item.scrollIntoView({ block: "nearest", inline: "nearest" });
   } else {
-    editorPane.removeAttribute("aria-labelledby");
+    documentPanes.removeAttribute("aria-labelledby");
   }
 }
 
 function updatePosition() {
-  if (!renderedTab || csvTable.isOpen(renderedTab)) { position.textContent = ""; return; }
+  if (!renderedTab || editorPane.hidden || csvTable.isOpen(renderedTab)) { position.textContent = ""; return; }
   const cursor = view.state.selection.main.head;
   const line = view.state.doc.lineAt(cursor);
   position.textContent = `Ln ${line.number}, Col ${cursor - line.from + 1}`;
@@ -612,7 +621,7 @@ function updateLanguage(tab: Tab) {
 }
 
 function updateIndentation() {
-  indentationSelect.disabled = !renderedTab || csvTable.isOpen(renderedTab);
+  indentationSelect.disabled = !renderedTab || editorPane.hidden || csvTable.isOpen(renderedTab);
   if (!renderedTab) return;
   const indentation = workspace.indentationFor(languageOf(renderedTab));
   indentationSelect.value = indentation;
@@ -632,32 +641,39 @@ function render() {
   const next = active?.state ? active : null;
   const switched = renderedTab !== next;
   const showTable = csvTable.isOpen(next);
+  const svg = Boolean(next && backing?.kind === "file" && /\.svg$/i.test(backing.path) && !showTable);
+  const svgView = svg ? next?.svgView : undefined;
+  const raster = active?.image;
+  const showSource = !raster && svgView !== "preview";
+  const sourceWasHidden = editorPane.hidden;
   const reset = switched || Boolean(next?.state && next.state !== view.state);
+  if (renderedTab && !sourceWasHidden && (reset || !showSource)) {
+    scrollPositions.set(renderedTab, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
+  }
+  editorPane.hidden = !showSource;
   if (reset) {
     editorMenu.close(false);
-    if (renderedTab) {
-      if (switched && renderedTab.state === view.state) closeCompletion(view);
-      scrollPositions.set(renderedTab, { top: view.scrollDOM.scrollTop, left: view.scrollDOM.scrollLeft });
-    }
+    if (switched && renderedTab?.state === view.state) closeCompletion(view);
     renderedTab = next;
     renderedLanguage = undefined;
     languageGeneration++;
     previewBody.replaceChildren();
     previewScroll.setDocument(undefined);
-    if (next?.state) {
-      view.setState(next.state);
-      editorHost.hidden = false;
-      const scroll = scrollPositions.get(next);
-      if (scroll) view.scrollDOM.scrollTo(scroll.left, scroll.top);
-      if (switched && !showTable && !document.querySelector("dialog[open]")) view.focus();
-    }
+    if (next?.state) view.setState(next.state);
   }
   editorHost.hidden = !next || showTable;
+  if (next && showSource && !showTable && (reset || sourceWasHidden)) {
+    const scroll = scrollPositions.get(next);
+    if (scroll) view.scrollDOM.scrollTo(scroll.left, scroll.top);
+    view.requestMeasure();
+    if (switched && !document.querySelector("dialog[open]")) view.focus();
+  }
   lineMarkers.open(next && backing?.kind === "file" ? backing.path : undefined, reset);
   placeholder.hidden = Boolean(next);
   byId("placeholder-message").textContent = active?.error ?? (active ? "Opening document…" : "No open documents. Use File → New to start.");
   retryButton.hidden = !active?.error;
-  saveButton.disabled = saveAsButton.disabled = findButton.disabled = languageButton.disabled = !next;
+  saveButton.disabled = saveAsButton.disabled = languageButton.disabled = !next;
+  findButton.disabled = !next || !showSource;
   if (next) updateLanguage(next);
   else {
     languageButton.textContent = "Language";
@@ -673,13 +689,29 @@ function render() {
     view.dispatch({ effects: completionMode.reconfigure(completion) });
   }
   csvTable.render(active, next?.state?.doc);
-  minimap.setVisible(Boolean(next) && !showTable && workspace.config.showMinimap);
-  previewToggle.hidden = showTable || !active || languageOf(active) !== "markdown";
+  minimap.setVisible(Boolean(next) && showSource && !showTable && workspace.config.showMinimap);
+  previewToggle.hidden = svg || showTable || !active || active.entry.raster === true || languageOf(active) !== "markdown";
   previewToggle.disabled = !next;
-  const showPreview = Boolean(next?.preview) && !previewToggle.hidden;
+  svgViews.hidden = !svg;
+  for (const button of svgViewButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.svgView === svgView));
+  }
+  const showMarkdown = Boolean(next?.preview) && !previewToggle.hidden;
+  const showSvg = svgView === "split" || svgView === "preview";
+  const showImage = Boolean(raster) || showSvg;
+  const showPreview = showMarkdown || showImage;
   const openingPreview = preview.hidden && showPreview;
-  preview.hidden = previewDivider.hidden = !showPreview;
-  previewToggle.setAttribute("aria-pressed", String(showPreview));
+  preview.hidden = !showPreview;
+  previewDivider.hidden = !showMarkdown && svgView !== "split";
+  previewToggle.setAttribute("aria-pressed", String(showMarkdown));
+  const label = svg ? "SVG preview" : raster ? "Image preview" : "Markdown preview";
+  previewLabel.textContent = label;
+  preview.setAttribute("aria-label", label);
+  previewDivider.setAttribute("aria-label", `Resize ${label}`);
+  previewBody.hidden = showImage;
+  imagePreview.select(showImage ? active : null);
+  imagePane.hidden = !showImage;
+  if (raster && active) imagePreview.showRaster(raster, active.entry.label);
   queuePreview();
   if (openingPreview) previewScroll.refresh();
   updatePosition();
@@ -719,8 +751,14 @@ function scheduleFileRefresh(paths: string[] | null) {
 function queuePreview() {
   window.clearTimeout(previewTimer);
   const request = ++previewGeneration;
-  const doc = renderedTab?.state?.doc;
-  if (preview.hidden || !doc || previewScroll.hasDocument(doc)) return;
+  const tab = renderedTab;
+  const doc = tab?.state?.doc;
+  if (preview.hidden || !tab || !doc) return;
+  if (!imagePane.hidden) {
+    imagePreview.showSvg(doc, tab.entry.label);
+    return;
+  }
+  if (previewScroll.hasDocument(doc)) return;
   previewTimer = window.setTimeout(async () => {
     try {
       const { renderMarkdown } = await import("./features/langs/markdown/markdown");
@@ -1025,6 +1063,13 @@ previewToggle.onclick = () => {
   renderedTab.preview = !renderedTab.preview;
   render();
 };
+for (const button of svgViewButtons) {
+  button.onclick = () => {
+    if (!renderedTab || svgViews.hidden) return;
+    renderedTab.svgView = button.dataset.svgView as SvgView;
+    render();
+  };
+}
 tabs.addEventListener("keydown", (event) => {
   if (runScopeHandlers(view, event, "tabs")) event.preventDefault();
 });
@@ -1237,7 +1282,7 @@ async function start() {
       });
     });
     await appWindow.show();
-    if (renderedTab) view.focus();
+    if (renderedTab && !editorPane.hidden) view.focus();
     await Promise.all([
       listen("launch-paths", () => void workspace.run(openLaunchPaths)),
       listen<string[] | null>("disk-files-changed", ({ payload }) => scheduleFileRefresh(payload)),

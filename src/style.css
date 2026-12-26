@@ -187,6 +187,10 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .icon-button { font-size: 20px; line-height: 1; padding-inline: 8px; }
 #preview-toggle, #csv-toggle { flex: 0 0 auto; margin-inline-start: auto; font-size: 12px; }
 #preview-toggle:not([hidden]) + #csv-toggle { margin-inline-start: 0; }
+#svg-views { display: flex; flex: 0 0 auto; gap: 2px; margin-inline-start: auto; }
+#svg-views button { display: grid; place-items: center; min-height: 26px; padding: 0 6px; }
+:is(#svg-views, #image-tools) button[aria-pressed="true"] { background: var(--selection); color: var(--text); }
+#svg-views svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #workspace { display: flex; min-height: 0; overflow: hidden; background: var(--surface); }
 #panel-bar {
   flex: 0 0 38px;
@@ -420,6 +424,16 @@ svg.explorer-icon { fill: none; stroke: var(--muted); stroke-width: 1.35; }
 }
 .pane-divider:focus-visible { outline: none; }
 #preview { flex: 0 0 var(--preview-width, 48%); min-width: 0; overflow: auto; }
+#editor-pane[hidden] ~ #preview { flex: 1; }
+#preview:has(#image-preview:not([hidden])) { display: flex; flex-direction: column; overflow: hidden; }
+#image-preview { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+#image-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 4px 12px; }
+#image-dimensions { margin-inline-end: auto; color: var(--muted); font: 12px var(--code-font); }
+#image-zoom-level { min-width: 6ch; text-align: center; font: 12px var(--code-font); }
+#image-stage { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+#image-stage:focus-visible { outline-offset: -2px; }
+#image-stage img { display: block; flex: none; margin: auto; object-fit: contain; }
+#image-error { margin: auto; padding: 12px; text-align: center; color: var(--muted); }
 .preview-label { color: var(--muted); padding: 8px 16px; border-bottom: 1px solid var(--divider); }
 #preview-body { padding: 8px 24px 32px; overflow-wrap: anywhere; font-size: 16px; line-height: 1.65; }
 #preview-body :is(h1, h2, h3) { line-height: 1.2; font-weight: 600; }
