@@ -152,7 +152,8 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       repos = next;
       for (const repo of repos) {
         if (!expanded.has(repo.root)) {
-          expanded.set(repo.root, repo.changes.length > 0 || repo.conflicts.length > 0 || !!repo.operation);
+          const hasLocalChanges = repo.changes.some(change => changeGroup(repo, change) !== "ignored");
+          expanded.set(repo.root, hasLocalChanges || repo.conflicts.length > 0 || !!repo.operation);
         }
       }
       for (const root of branchPanels.keys()) {
@@ -255,9 +256,9 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
     });
   };
 
-  function section(key: string, title: string, count?: number) {
+  function section(key: string, title: string, count?: number, defaultOpen = true) {
     const details = group(title, count);
-    details.open = expanded.get(key) ?? true;
+    details.open = expanded.get(key) ?? defaultOpen;
     details.ontoggle = () => {
       if (details.isConnected) expanded.set(key, details.open);
     };
@@ -451,7 +452,7 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       } else {
         for (const kind of ["staged", "unstaged", "ignored"] as const) {
           const changes = repo.changes.filter(change => changeGroup(repo, change) === kind);
-          const list = section(`${root}:${kind}`, changeTitles[kind], changes.length);
+          const list = section(`${root}:${kind}`, changeTitles[kind], changes.length, kind !== "ignored");
           selection.group(list, { repo, kind, changes });
           bind(list.querySelector("summary")!, bulkMenu(repo, changes, kind, "all"), false);
           if (!changes.length) list.append(node("small", "git-empty", "No files"));
