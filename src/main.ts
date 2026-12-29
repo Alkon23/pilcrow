@@ -156,6 +156,7 @@ const shortcuts = createShortcuts({
   insertIndentation,
   reindentDocument,
   findInCsv: command(() => csvTable.focusSearch()),
+  pasteInTerminal: command(() => void terminalPanel.paste()),
 }, refreshShortcuts, notify);
 let editorBindings = keymap.of(shortcuts.keymap());
 const view = new EditorView({ parent: editorHost, extensions: [shortcutMode.of(editorBindings)] });
@@ -1092,9 +1093,14 @@ window.addEventListener("keydown", (event) => {
     event.stopPropagation();
     return;
   }
-  if (busy || event.isComposing || event.getModifierState("AltGraph") ||
-      (event.target instanceof Node && terminal.contains(event.target)) ||
-      document.querySelector("dialog[open]")) return;
+  if (busy || event.isComposing || event.getModifierState("AltGraph") || document.querySelector("dialog[open]")) return;
+  if (event.target instanceof Element && terminal.contains(event.target)) {
+    if (event.target.closest(".terminal-screen") && runScopeHandlers(view, event, "terminal")) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    return;
+  }
   const field = event.target instanceof HTMLInputElement && event.target.closest(".cm-search") ? event.target.name : "";
   const scope = field === "search" ? "find-input" : field === "replace" ? "replace-input" : null;
   if (runScopeHandlers(view, event, "application")) {

@@ -8,7 +8,7 @@ type Binding = { key: string; scope: string; run: Command; preventDefault?: bool
 type Action = { id: string; label: string; bindings: Binding[] };
 type Overrides = Record<string, string[]>;
 type AppActions = Record<
-  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument" | "findInCsv",
+  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument" | "findInCsv" | "pasteInTerminal",
   Command
 >;
 
@@ -104,6 +104,9 @@ function createActions(app: AppActions): Action[] {
   }
   add("tabLeft", { key: "ArrowLeft", run: app.tabLeft, scope: "tabs" });
   add("tabRight", { key: "ArrowRight", run: app.tabRight, scope: "tabs" });
+  for (const key of ["Ctrl+V", "Ctrl+Shift+V", "Shift+Insert"]) {
+    add("pasteInTerminal", { key, run: app.pasteInTerminal, scope: "terminal" });
+  }
   // Give the completion commands first chance at shared keys while the popup is open.
   for (const { id, key, run } of completionActions) add(id, { key, run, scope: "editor" });
   add("insertIndentation", { key: "Tab", run: app.insertIndentation, scope: "editor", preventDefault: true });
@@ -143,6 +146,7 @@ function bindingsFor(action: Action, overrides: Overrides): Binding[] {
 }
 
 function scopesOverlap(first: string, second: string): boolean {
+  if (first === "terminal" || second === "terminal") return first === second;
   const scopes = (value: string) => value.split(" ").flatMap((scope) =>
     scope === "search-panel" ? ["search-panel", "find-input", "replace-input"] : [scope],
   );

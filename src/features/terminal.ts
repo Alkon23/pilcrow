@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -180,6 +181,19 @@ export function attachTerminal(
     }
   }
 
+  async function paste() {
+    const session = active;
+    if (!session || session.state !== "running" || dock.hidden) return;
+    try {
+      const text = await readText();
+      if (!text || active !== session || session.state !== "running" || dock.hidden ||
+          !session.screen.contains(document.activeElement)) return;
+      session.terminal.paste(text);
+    } catch (error) {
+      notify(`Could not paste into terminal: ${String(error)}`, true);
+    }
+  }
+
   async function newSession(start = location(), exact = false) {
     const id = crypto.randomUUID();
     const name = `CMD ${nextNumber++}`;
@@ -229,6 +243,13 @@ export function attachTerminal(
     tabs.append(item);
     panels.append(panel);
     terminal.open(screen);
+    screen.addEventListener("contextmenu", (event) => {
+      if (event.button !== 2 || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      terminal.focus();
+      void paste();
+    }, true);
     terminal.textarea?.setAttribute("aria-label", `${name} terminal input`);
     select(session, false);
     add.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -311,6 +332,7 @@ export function attachTerminal(
   };
 
   return {
+    paste,
     openAt(target: { folder: string } | { file: string }) {
       show(true);
       void newSession({ file: null, folder: null, ...target }, true);
