@@ -41,6 +41,7 @@ export type SettingsChange = Partial<Pick<Config,
 >>;
 export type Tab = {
   entry: Entry;
+  temporary: boolean;
   state: EditorState | null;
   error: string | null;
   preview: boolean;
@@ -142,7 +143,7 @@ function readSession(value: unknown): Session {
 
 function makeTab(entry: Entry): Tab {
   return {
-    entry, state: null, error: null, preview: false, svgView: "text", image: null,
+    entry, temporary: false, state: null, error: null, preview: false, svgView: "text", image: null,
     revision: 0, savedRevision: 0, backupRevision: 0,
     fingerprint: null, format: defaultFormat, conflict: false,
   };
@@ -217,15 +218,26 @@ export class Workspace {
 
   private persist(entries = this.tabs.map(({ entry }) => entry), active = this.active, folders = this.folders) {
     if (!this.canWriteSession) throw new Error("The existing session cannot be replaced. Check ~/.pilcrow/session.json.");
-    const data: Session = { version: 1, tabs: entries, activeId: active?.entry.id ?? null, folders };
+    const temporaryId = this.tabs.find((tab) => tab.temporary)?.entry.id;
+    const tabs = entries.filter((entry) => entry.id !== temporaryId);
+    const activeId = active?.temporary ? tabs[0]?.id ?? null : active?.entry.id ?? null;
+    const data: Session = { version: 1, tabs, activeId, folders };
     return invoke("save_workspace", { kind: "session", data });
   }
 
-  private async append(tab: Tab): Promise<void> {
-    await this.persist([...this.tabs.map(({ entry }) => entry), tab.entry], tab);
-    this.tabs.push(tab);
+  private openTemporary(tab: Tab): void {
+    const index = this.tabs.findIndex((item) => item.temporary);
+    tab.temporary = true;
+    if (index === -1) this.tabs.push(tab);
+    else this.tabs[index] = tab;
     this.active = tab;
     this.hooks.changed();
+  }
+
+  keepTab(tab: Tab): void {
+    if (!tab.temporary || !this.tabs.includes(tab)) return;
+    tab.temporary = false;
+    void this.run(() => this.persist());
   }
 
   async newDraft(): Promise<void> {
@@ -239,7 +251,10 @@ export class Workspace {
     });
     tab.state = this.hooks.makeState("");
     await draft(tab, "write", "");
-    await this.append(tab);
+    await this.persist([...this.tabs.map(({ entry }) => entry), tab.entry], tab);
+    this.tabs.push(tab);
+    this.active = tab;
+    this.hooks.changed();
   }
 
   async pickFiles(): Promise<void> {
@@ -406,7 +421,7 @@ export class Workspace {
           const tab = makeTab({
             id: crypto.randomUUID(), label: pathName(path), backing: { kind: "file", path }, raster: true,
           });
-          await this.append(tab);
+          this.openTemporary(tab);
           await this.loadTab(tab);
           if (tab.image) await this.rememberDocument(path);
           continue;
@@ -416,7 +431,7 @@ export class Workspace {
           id: crypto.randomUUID(), label: pathName(file.path), backing: { kind: "file", path: file.path },
         });
         this.setContents(tab, file);
-        await this.append(tab);
+        this.openTemporary(tab);
         await this.rememberDocument(file.path);
       } catch (error) {
         this.hooks.notify(String(error), true);
@@ -588,6 +603,7 @@ export class Workspace {
   }
 
   edit(tab: Tab): void {
+    this.keepTab(tab);
     tab.revision++;
     this.scheduleBackup(tab);
     this.scheduleAutoSave(tab);

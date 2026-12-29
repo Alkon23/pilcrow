@@ -509,6 +509,7 @@ function updateTab(tab: Tab) {
   const changed = hasChanges(tab);
   element.item.classList.toggle("is-active", active);
   element.item.classList.toggle("is-dirty", changed);
+  element.item.classList.toggle("is-temporary", tab.temporary);
   if (element.title.data !== entry.label) {
     element.title.data = entry.label;
     element.name.replaceChildren(fileIcon(entry.label), element.title);
@@ -518,7 +519,8 @@ function updateTab(tab: Tab) {
   else element.name.removeAttribute("aria-haspopup");
   const diskStatus = tab.diskError ? "file unavailable on disk" : tab.conflict ? "changed on disk" : "";
   element.name.title = tab.diskError ? `${path}\n${tab.diskError}` : diskStatus ? `${path}\n${diskStatus}` : path;
-  element.name.setAttribute("aria-label", `${entry.label}${changed ? ", unsaved" : ""}${diskStatus ? `, ${diskStatus}` : ""}`);
+  if (tab.temporary) element.name.title += "\nTemporary tab · Double-click to keep";
+  element.name.setAttribute("aria-label", `${entry.label}${tab.temporary ? ", temporary" : ""}${changed ? ", unsaved" : ""}${diskStatus ? `, ${diskStatus}` : ""}`);
   element.name.setAttribute("aria-selected", String(active));
   element.name.tabIndex = active ? 0 : -1;
   element.close.setAttribute("aria-label", `Close ${entry.label}`);
@@ -531,7 +533,7 @@ function renderTabs() {
     element.item.remove();
     tabElements.delete(tab);
   }
-  for (const tab of workspace.tabs) {
+  for (const [index, tab] of workspace.tabs.entries()) {
     if (!tabElements.has(tab)) {
       const item = document.createElement("div");
       item.className = "tab-item";
@@ -543,6 +545,10 @@ function renderTabs() {
       name.setAttribute("role", "tab");
       name.setAttribute("aria-controls", "document-panes");
       name.onclick = () => void workspace.run(() => workspace.select(tab));
+      name.ondblclick = () => {
+        workspace.keepTab(tab);
+        updateTab(tab);
+      };
       tabMenu.bind(item, () => {
         const backing = tab.entry.backing;
         if (backing.kind !== "file") return [];
@@ -559,7 +565,7 @@ function renderTabs() {
       close.title = "Close File";
       close.onclick = () => void workspace.run(() => workspace.closeTab(tab));
       item.append(name, close);
-      tabs.append(item);
+      tabs.insertBefore(item, tabs.children.item(index));
       tabElements.set(tab, { item, name, title, close });
     }
     updateTab(tab);
