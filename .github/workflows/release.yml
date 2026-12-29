@@ -218,7 +218,7 @@ jobs:
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Release $env:RELEASE_TAG" -- $files
           }
           git push --atomic origin "HEAD:$env:GITHUB_REF" "HEAD:$tagRef"
-      - name: Create draft release
+      - name: Publish release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -230,7 +230,8 @@ jobs:
             if ($releases -ccontains "$env:RELEASE_TAG`tfalse") { throw "Release $env:RELEASE_TAG is already published." }
             if ($releases -ccontains "$env:RELEASE_TAG`ttrue") {
               gh release upload $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --clobber @files
+              gh release edit $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --draft=false
               return
             }
           }
-          gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "pilcrow $env:RELEASE_TAG" --notes= @files
+          gh release create $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --verify-tag --title "pilcrow $env:RELEASE_TAG" --notes= @files
