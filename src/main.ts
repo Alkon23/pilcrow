@@ -19,6 +19,8 @@ import { attachTerminal } from "./features/terminal";
 import { attachContextMenu } from "./shared/context-menu";
 import { fileIcon } from "./shared/file-icon";
 import { attachMinimap } from "./features/minimap";
+import { attachSearchMarkers } from "./features/search-markers";
+import { createNavigation } from "./features/workspace/navigation";
 import { attachPreviewScroll } from "./features/langs/markdown/preview-scroll";
 import { attachFolderExplorer } from "./features/workspace/folder-explorer";
 import { attachImagePreview } from "./features/workspace/image-preview";
@@ -144,6 +146,8 @@ function command(run: () => void): Command {
 }
 
 const shortcuts = createShortcuts({
+  goBack: command(() => void navigation.go("back")),
+  goForward: command(() => void navigation.go("forward")),
   newFile: command(() => byId("new").click()),
   openFile: command(() => byId("open").click()),
   saveFile: command(() => saveActive()),
@@ -166,6 +170,8 @@ const lineMarkers = attachLineMarkers(view, highlight, minimap.refresh, async ch
 });
 const previewScroll = attachPreviewScroll(view, preview, previewBody, editorPane);
 const workspace = new Workspace({ makeState, changed: render, notify, ask });
+const navigation = createNavigation(view, workspace);
+const searchMarkers = attachSearchMarkers(view);
 const imagePreview = attachImagePreview(imagePane, () => {
   const tab = workspace.active;
   if (tab?.entry.raster) void workspace.run(() => workspace.reloadImage(tab, true));
@@ -426,6 +432,8 @@ function makeState(text: string): EditorState {
       EditorView.updateListener.of((update) => {
         const tab = renderedTab;
         if (!tab) return;
+        navigation.update(tab, update);
+        searchMarkers.update(update);
         tab.state = update.state;
         if (update.docChanged || update.geometryChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
           minimap.refresh();
@@ -639,6 +647,7 @@ function updateIndentation() {
 }
 
 function render() {
+  navigation.switchTab();
   gitPanel.changed();
   updateEditorFont();
   renderTabs();
@@ -673,6 +682,7 @@ function render() {
     if (next?.state) view.setState(next.state);
   }
   editorHost.hidden = !next || showTable;
+  if (next && (reset || sourceWasHidden)) searchMarkers.refresh();
   if (next && showSource && !showTable && (reset || sourceWasHidden)) {
     const scroll = scrollPositions.get(next);
     if (scroll) view.scrollDOM.scrollTo(scroll.left, scroll.top);
@@ -1081,6 +1091,16 @@ tabs.addEventListener("keydown", (event) => {
 });
 let leftAltDown = false;
 let rightAltDown = false;
+function handleSideButton(event: MouseEvent) {
+  const run = shortcuts.mouseCommand(event.button);
+  if (!run || busy || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.type === "mouseup" && !gitPanel.visible) run(view);
+}
+window.addEventListener("mousedown", handleSideButton, true);
+window.addEventListener("mouseup", handleSideButton, true);
+window.addEventListener("auxclick", handleSideButton, true);
 window.addEventListener("keyup", (event) => {
   if (event.code === "AltLeft") leftAltDown = false;
   if (event.code === "AltRight") rightAltDown = false;

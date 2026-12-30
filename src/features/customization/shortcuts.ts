@@ -8,6 +8,7 @@ type Binding = { key: string; scope: string; run: Command; preventDefault?: bool
 type Action = { id: string; label: string; bindings: Binding[] };
 type Overrides = Record<string, string[]>;
 type AppActions = Record<
+  "goBack" | "goForward" |
   "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument" | "findInCsv" | "pasteInTerminal",
   Command
 >;
@@ -17,6 +18,14 @@ const standardKeys = [
   "Enter", "Delete", "Backspace", "Insert", "Space", "Tab", "Escape",
 ];
 const modifiers = ["Ctrl", "Alt", "Shift", "Meta"];
+const navigationKeys = {
+  goBack: ["Mouse4", "Alt+ArrowLeft"],
+  goForward: ["Mouse5", "Alt+ArrowRight"],
+};
+
+function isMouseKey(key: string) {
+  return key === "Mouse4" || key === "Mouse5";
+}
 const completionActions = [
   { id: "startCompletion", key: "Ctrl+Space", run: startCompletion },
   { id: "acceptCompletion", key: "Enter", run: acceptCompletion },
@@ -49,6 +58,7 @@ const actionLabels: Record<string, string> = {
 };
 
 function normalize(key: string): string {
+  if (/^mouse[45]$/i.test(key)) return `Mouse${key.at(-1)}`;
   const parts = key.split(/\+(?!$)/);
   const last = parts.pop() ?? "";
   const character = /^[a-z]$/i.test(last) ? last.toUpperCase() : last;
@@ -102,6 +112,11 @@ function createActions(app: AppActions): Action[] {
   for (const id of Object.keys(appKeys) as (keyof typeof appKeys)[]) {
     add(id, { key: appKeys[id], run: app[id], scope: "application" });
   }
+  for (const id of ["goBack", "goForward"] as const) {
+    for (const key of navigationKeys[id]) {
+      add(id, { key, run: app[id], scope: "application" });
+    }
+  }
   add("tabLeft", { key: "ArrowLeft", run: app.tabLeft, scope: "tabs" });
   add("tabRight", { key: "ArrowRight", run: app.tabRight, scope: "tabs" });
   for (const key of ["Ctrl+V", "Ctrl+Shift+V", "Shift+Insert"]) {
@@ -140,6 +155,8 @@ function createActions(app: AppActions): Action[] {
 
 function bindingsFor(action: Action, overrides: Overrides): Binding[] {
   const replacement = overrides[action.id];
+  // Alt+Left/Right now navigate history. Keep the syntax commands available for remapping.
+  if (!replacement && (action.id === "cursorSyntaxLeft" || action.id === "cursorSyntaxRight")) return [];
   if (!replacement) return action.bindings;
   const byScope = new Map(action.bindings.map((binding) => [binding.scope, binding]));
   return [...byScope.values()].flatMap((base) => replacement.map((key) => ({ ...base, key })));
@@ -157,11 +174,14 @@ function validate(actions: Action[], overrides: Overrides): void {
   const byKey = new Map<string, { action: Action; binding: Binding }[]>();
   for (const action of actions) {
     for (const binding of bindingsFor(action, overrides)) {
+      if (isMouseKey(binding.key) && !(action.id in navigationKeys)) {
+        throw new Error("Mouse4 and Mouse5 are available for Go back and Go forward.");
+      }
       const prior = byKey.get(binding.key) ?? [];
       const conflict = prior.find((item) => item.action !== action && scopesOverlap(item.binding.scope, binding.scope) &&
         // Existing overlapping bindings intentionally fall through (e.g. Escape in Find).
-        !(item.action.bindings.some((base) => base.key === binding.key && base.scope === item.binding.scope) &&
-          action.bindings.some((base) => base.key === binding.key && base.scope === binding.scope)));
+        !(bindingsFor(item.action, {}).some((base) => base.key === binding.key && base.scope === item.binding.scope) &&
+          bindingsFor(action, {}).some((base) => base.key === binding.key && base.scope === binding.scope)));
       if (conflict) throw new Error(`${binding.key} is shared by ${conflict.action.label} and ${action.label}.`);
       prior.push({ action, binding });
       byKey.set(binding.key, prior);
@@ -178,8 +198,8 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
   const fields = new Map<Action, HTMLInputElement>();
   let overrides: Overrides = {};
 
-  function keys(action: Action): string[] {
-    return [...new Set(bindingsFor(action, overrides).map(({ key }) => key))];
+  function keys(action: Action, bindings = overrides): string[] {
+    return [...new Set(bindingsFor(action, bindings).map(({ key }) => key))];
   }
 
   form.onsubmit = async (event) => {
@@ -191,7 +211,7 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
       const bindings = { ...overrides };
       for (const [action, field] of fields) {
         const values = [...new Set(field.value.trim().split(/\s+/).filter(Boolean).map(normalize))];
-        const defaults = [...new Set(action.bindings.map(({ key }) => key))];
+        const defaults = keys(action, {});
         if (values.join(" ") === defaults.join(" ")) delete bindings[action.id];
         else bindings[action.id] = values;
       }
@@ -209,7 +229,7 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
   dialog.addEventListener("cancel", (event) => { if (form.inert) event.preventDefault(); });
   document.querySelector("#cancel-shortcuts")!.addEventListener("click", () => { if (!form.inert) dialog.close(); });
   document.querySelector("#reset-shortcuts")!.addEventListener("click", () => {
-    for (const [action, field] of fields) field.value = [...new Set(action.bindings.map(({ key }) => key))].join(" ");
+    for (const [action, field] of fields) field.value = keys(action, {}).join(" ");
     error.textContent = "";
   });
 
@@ -229,6 +249,12 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
         // A new default can overlap a shortcut the user could already save.
         // Keep their shortcut and leave the default unassigned until they reset or remap it.
         for (const action of actions) {
+          if (action.id in navigationKeys && !bindings[action.id]) {
+            const available = action.bindings
+              .filter(({ key }) => !custom.some((entry) => entry.key === key && entry.scope !== "terminal"))
+              .map(({ key }) => key);
+            if (available.length !== action.bindings.length) bindings[action.id] = available;
+          }
           if (bindings[action.id] || (!editorKeys[action.id] &&
               !completionActions.some(({ id }) => id === action.id))) continue;
           if (action.bindings.some((binding) => custom.some((entry) =>
@@ -242,9 +268,9 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
       }
     },
     keymap(): KeyBinding[] {
-      const bindings = actions.flatMap((action) => bindingsFor(action, overrides).map((binding) => ({
-        ...binding, key: toCodeMirror(binding.key),
-      })));
+      const bindings = actions.flatMap((action) => bindingsFor(action, overrides))
+        .filter(({ key }) => !isMouseKey(key))
+        .map((binding) => ({ ...binding, key: toCodeMirror(binding.key) }));
       // Keep native text editing from silently restoring a removed editor binding.
       for (const action of actions) {
         if (!overrides[action.id]) continue;
@@ -258,6 +284,12 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
         }
       }
       return bindings;
+    },
+    mouseCommand(button: number): Command | undefined {
+      const key = `Mouse${button + 1}`;
+      if (!isMouseKey(key)) return;
+      const action = actions.find((entry) => entry.id in navigationKeys && keys(entry).includes(key));
+      return action?.bindings[0].run;
     },
     runPhysicalEditorShortcut(event: KeyboardEvent, view: Parameters<Command>[0]): boolean {
       if (!event.ctrlKey || !event.altKey || !/^Key[A-Z]$/.test(event.code) ||

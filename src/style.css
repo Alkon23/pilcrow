@@ -386,6 +386,23 @@ svg.explorer-icon { fill: none; stroke: var(--muted); stroke-width: 1.35; }
 }
 #editor .cm-matchingBracket, #editor .cm-searchMatch { background: var(--selection); color: var(--text); outline: 1px solid var(--strong-edge); }
 #editor .cm-searchMatch.cm-searchMatch-selected { background: var(--accent-fill); color: var(--on-accent); outline: none; }
+.search-markers { position: absolute; width: 10px; overflow: hidden; z-index: 4; pointer-events: none; }
+.search-markers > div {
+  position: absolute;
+  width: 100%;
+  height: 4px;
+  background: var(--accent-text);
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* Keep the larger click area behind neighboring markers so each stays clickable. */
+.search-markers > div:not(.active-match)::before {
+  content: "";
+  position: absolute;
+  inset: -3px 0;
+  z-index: -1;
+}
+.search-markers .active-match { background: var(--text); pointer-events: none; }
 #minimap {
   flex: 0 0 clamp(44px, 16%, 100px);
   min-height: 0;
