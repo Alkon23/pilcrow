@@ -2,7 +2,7 @@ import { node } from "./git-ui";
 import type { Change, ChangeGroup, Repository } from "./git-data";
 
 type Group = { repo: Repository; kind: ChangeGroup; changes: Change[] };
-type Drag = { id: number; x: number; y: number; group: Group; path: string; badge?: HTMLElement; target?: HTMLElement };
+type Drag = { id: number; x: number; y: number; group: Group; path?: string; files?: string[]; badge?: HTMLElement; target?: HTMLElement };
 
 // Pointer capture keeps internal file moves independent of native file drops
 // handled by the Tauri window.
@@ -46,6 +46,15 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
     paint();
   }
 
+  function bindDrag(handle: HTMLElement, group: Group, path?: string) {
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      dragged = false;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, group, path };
+      handle.setPointerCapture(event.pointerId);
+    };
+  }
+
   function cancel() {
     drag?.badge?.remove();
     drag?.target?.classList.remove("git-drop");
@@ -58,8 +67,14 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
     if (!drag.badge) {
       if (Math.hypot(x - drag.x, y - drag.y) < 5) return;
       dragged = true;
-      if (!same(drag.group) || !paths.has(drag.path)) select(drag.group, drag.path);
-      drag.badge = node("div", "git-drag", `${paths.size} file${paths.size === 1 ? "" : "s"}`);
+      if (drag.path === undefined) {
+        drag.files = drag.group.changes.map(change => change.path);
+      } else {
+        if (!same(drag.group) || !paths.has(drag.path)) select(drag.group, drag.path);
+        drag.files = [...paths];
+      }
+      const count = drag.files.length;
+      drag.badge = node("div", "git-drag", `${count} file${count === 1 ? "" : "s"}`);
       document.body.append(drag.badge);
     }
     drag.badge.style.left = `${x + 12}px`;
@@ -70,17 +85,18 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
     const list = document.elementFromPoint(x, y)?.closest<HTMLElement>(".git-changes");
     const group = list && groups.get(list);
     drag.target?.classList.remove("git-drop");
-    const allowed = group && group.repo.root === root && group.kind !== kind &&
-      !(kind === "ignored" && group.kind === "staged") && !(group.kind === "ignored" && group.repo.operation);
+    const source = drag.group;
+    const allowed = group && group.repo.root === source.repo.root && group.kind !== source.kind &&
+      !(source.kind === "ignored" && group.kind === "staged") && !(group.kind === "ignored" && group.repo.operation);
     drag.target = allowed ? list : undefined;
     drag.target?.classList.add("git-drop");
   });
   tree.addEventListener("pointerup", event => {
     if (!drag || event.pointerId !== drag.id) return;
-    const { target, group, badge } = drag;
+    const { target, group, files } = drag;
     cancel();
-    if (badge && target?.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      move(group.repo, [...paths], group.kind, groups.get(target)!.kind);
+    if (files && target?.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+      move(group.repo, files, group.kind, groups.get(target)!.kind);
     }
   });
   tree.addEventListener("lostpointercapture", cancel);
@@ -91,6 +107,14 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
     group(list: HTMLElement, group: Group) {
       groups.set(list, group);
       list.classList.add("git-changes");
+      if (group.changes.length) {
+        const summary = list.querySelector("summary")!;
+        summary.classList.add("git-drag-handle");
+        bindDrag(summary, group);
+        summary.addEventListener("click", event => {
+          if (dragged && event.detail) event.preventDefault();
+        });
+      }
       if (same(group)) {
         const available = new Set(group.changes.map(c => c.path));
         for (const path of paths) if (!available.has(path)) paths.delete(path);
@@ -114,12 +138,7 @@ export function attachChangeSelection(tree: HTMLElement, move: (repo: Repository
       row.ondblclick = event => {
         if (!dragged && !event.ctrlKey && !event.shiftKey) openFile();
       };
-      row.onpointerdown = event => {
-        if (event.button !== 0 || !event.isPrimary) return;
-        dragged = false;
-        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, group, path };
-        row.setPointerCapture(event.pointerId);
-      };
+      bindDrag(row, group, path);
       return () => {
         if (!same(group) || !paths.has(path)) select(group, path);
         return group.changes.filter(c => paths.has(c.path));

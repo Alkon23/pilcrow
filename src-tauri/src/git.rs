@@ -26,6 +26,20 @@ pub struct Snapshot {
     ignored: BTreeSet<String>,
 }
 
+fn retry_auth(mut attempt: impl FnMut() -> GitResult<String>) -> GitResult<String> {
+    let result = attempt();
+    if let Err(error) = &result {
+        if error.lines().any(|line| {
+            line.starts_with("fatal: Authentication failed for 'https://")
+                || line.starts_with("fatal: Authentication failed for 'http://")
+        }) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            return attempt();
+        }
+    }
+    result
+}
+
 impl Repo {
     fn run(&self, args: &[&str], input: Option<&str>) -> GitResult<String> {
         let mut cmd = Command::new("git");
@@ -82,6 +96,10 @@ impl Repo {
 
     fn git(&self, args: &[&str]) -> GitResult<String> {
         self.run(args, None)
+    }
+
+    fn remote_git(&self, args: &[&str]) -> GitResult<String> {
+        retry_auth(|| self.git(args))
     }
 
     fn browser_url(&self) -> GitResult<Url> {
@@ -465,10 +483,10 @@ impl Repo {
                 commit_id(&hash)?,
                 "--",
             ]),
-            Fetch => self.git(&["fetch", "--all", "--prune"]),
+            Fetch => self.remote_git(&["fetch", "--all", "--prune"]),
             UpdateBranch { name, upstream } => self.update_branch(&name, &upstream),
             Pull { rebase, smart } => self.pull(rebase, smart),
-            Push => self.git(&["-c", "push.autoSetupRemote=true", "push"]),
+            Push => self.remote_git(&["-c", "push.autoSetupRemote=true", "push"]),
             Commit { message, push } => {
                 let output = self.git(&["commit", "-m", &message])?;
                 if push {
@@ -615,7 +633,7 @@ impl Repo {
         }
         // A non-forced heads refspec lets Git enforce fast-forward and worktree
         // protection at fetch time, even if the branch changed since the scan.
-        self.git(&[
+        self.remote_git(&[
             "fetch",
             "--no-write-fetch-head",
             "--no-tags",
@@ -640,7 +658,7 @@ impl Repo {
             if rebase { "--rebase" } else { "--no-rebase" },
         ];
         if !smart {
-            return self.git(&args);
+            return self.remote_git(&args);
         }
         if self.operation()?.is_some() || !self.git(&["ls-files", "-u", "-z"])?.is_empty() {
             return Err("Finish the current Git operation before pulling.".into());
@@ -652,7 +670,7 @@ impl Repo {
             .unwrap_or_default()
             .is_empty()
         {
-            return self.git(&args);
+            return self.remote_git(&args);
         }
         let label = format!(
             "Pilcrow smart pull {}",
@@ -681,7 +699,7 @@ impl Repo {
             .ok_or_else(|| {
                 format!("Could not verify stash '{label}'. Pull cancelled. Check your stash list.")
             })?;
-        let result = self.require_clean().and_then(|_| self.git(&args));
+        let result = self.require_clean().and_then(|_| self.remote_git(&args));
         if result.is_err() {
             if let Some(op) = self.operation()? {
                 let path = self.stash_marker(&op)?;
@@ -1165,6 +1183,29 @@ pub async fn git_scan(folders: Vec<PathBuf>, files: Vec<PathBuf>) -> GitResult<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authentication_retry_recovers_or_returns_the_second_failure() {
+        let failure = "remote: Failed to authenticate user\r\nfatal: Authentication failed for 'https://example.org/repo.git/'";
+        for expected in [Ok("fetched".to_owned()), Err(failure.to_owned())] {
+            let mut attempts = [Err(failure.to_owned()), expected.clone()].into_iter();
+            assert_eq!(retry_auth(|| attempts.next().unwrap()), expected);
+            assert!(attempts.next().is_none());
+        }
+    }
+
+    #[test]
+    fn authentication_retry_skips_success_and_unrelated_errors() {
+        for expected in [
+            Ok(String::new()),
+            Err("fatal: Could not resolve host".to_owned()),
+            Err("remote: fatal: Authentication failed for 'https://example.org/'".to_owned()),
+            Err("! [rejected] main -> main (non-fast-forward)".to_owned()),
+        ] {
+            let mut attempt = Some(expected.clone());
+            assert_eq!(retry_auth(|| attempt.take().unwrap()), expected);
+        }
+    }
 
     struct Fixture(Repo);
 

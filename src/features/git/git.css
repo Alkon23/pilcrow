@@ -36,6 +36,7 @@
 @keyframes git-refresh { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { #git-refresh.spinning span { animation: none; } }
 .git-changes { user-select: none; }
+.git-changes > summary.git-drag-handle { cursor: grab; touch-action: none; }
 .git-changes .git-file { touch-action: none; }
 #git-repos .git-changes .git-file[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 10%, var(--canvas)); }
 .git-changes.git-drop { background: var(--selection); outline: 1px solid var(--accent-text); border-radius: 7px; }
