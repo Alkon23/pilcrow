@@ -8,7 +8,7 @@ type Binding = { key: string; scope: string; run: Command; preventDefault?: bool
 type Action = { id: string; label: string; bindings: Binding[] };
 type Overrides = Record<string, string[]>;
 type AppActions = Record<
-  "goBack" | "goForward" |
+  "goBack" | "goForward" | "goToFile" | "navigateSymbol" | "findUsages" |
   "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument" | "findInCsv" | "pasteInTerminal",
   Command
 >;
@@ -18,6 +18,39 @@ const standardKeys = [
   "Enter", "Delete", "Backspace", "Insert", "Space", "Tab", "Escape",
 ];
 const modifiers = ["Ctrl", "Alt", "Shift", "Meta"];
+
+export function listenForDoubleShift(open: () => void) {
+  let pressed = -Infinity;
+  let released = -Infinity;
+  function reset() {
+    pressed = -Infinity;
+    released = -Infinity;
+  }
+  window.addEventListener("blur", reset);
+  window.addEventListener("pointerdown", reset, true);
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Shift" || event.ctrlKey || event.altKey || event.metaKey ||
+        event.repeat || event.isComposing || Number.isFinite(pressed)) {
+      reset();
+      return;
+    }
+    pressed = event.timeStamp;
+  }, true);
+  window.addEventListener("keyup", (event) => {
+    if (event.key !== "Shift" || event.timeStamp - pressed > 300) {
+      reset();
+      return;
+    }
+    if (event.timeStamp - released <= 400) {
+      reset();
+      open();
+      return;
+    }
+    pressed = -Infinity;
+    released = event.timeStamp;
+  }, true);
+}
+
 const navigationKeys = {
   goBack: ["Mouse4", "Alt+ArrowLeft"],
   goForward: ["Mouse5", "Alt+ArrowRight"],
@@ -36,6 +69,8 @@ const completionActions = [
   { id: "previousCompletionPage", key: "PageUp", run: moveCompletionSelection(false, "page") },
 ] satisfies { id: string; key: string; run: Command }[];
 const editorKeys: Partial<Record<string, string>> = {
+  navigateSymbol: "F12",
+  findUsages: "Shift+F12",
   copyLineDown: "Ctrl+D",
   copyLineUp: "Ctrl+Shift+D",
   deleteLine: "Ctrl+Shift+Delete",
@@ -58,6 +93,7 @@ const actionLabels: Record<string, string> = {
 };
 
 function normalize(key: string): string {
+  if (key.toLowerCase() === "doubleshift") return "DoubleShift";
   if (/^mouse[45]$/i.test(key)) return `Mouse${key.at(-1)}`;
   const parts = key.split(/\+(?!$)/);
   const last = parts.pop() ?? "";
@@ -117,6 +153,10 @@ function createActions(app: AppActions): Action[] {
       add(id, { key, run: app[id], scope: "application" });
     }
   }
+  add("goToFile", { key: "DoubleShift", run: app.goToFile, scope: "application" });
+  for (const id of ["navigateSymbol", "findUsages"] as const) {
+    add(id, { key: editorKeys[id]!, run: app[id], scope: "editor" });
+  }
   add("tabLeft", { key: "ArrowLeft", run: app.tabLeft, scope: "tabs" });
   add("tabRight", { key: "ArrowRight", run: app.tabRight, scope: "tabs" });
   for (const key of ["Ctrl+V", "Ctrl+Shift+V", "Shift+Insert"]) {
@@ -174,6 +214,9 @@ function validate(actions: Action[], overrides: Overrides): void {
   const byKey = new Map<string, { action: Action; binding: Binding }[]>();
   for (const action of actions) {
     for (const binding of bindingsFor(action, overrides)) {
+      if (binding.key === "DoubleShift" && action.id !== "goToFile") {
+        throw new Error("DoubleShift is available for Go to file.");
+      }
       if (isMouseKey(binding.key) && !(action.id in navigationKeys)) {
         throw new Error("Mouse4 and Mouse5 are available for Go back and Go forward.");
       }
@@ -269,7 +312,7 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
     },
     keymap(): KeyBinding[] {
       const bindings = actions.flatMap((action) => bindingsFor(action, overrides))
-        .filter(({ key }) => !isMouseKey(key))
+        .filter(({ key }) => !isMouseKey(key) && key !== "DoubleShift")
         .map((binding) => ({ ...binding, key: toCodeMirror(binding.key) }));
       // Keep native text editing from silently restoring a removed editor binding.
       for (const action of actions) {
@@ -284,6 +327,9 @@ export function createShortcuts(app: AppActions, changed: () => void, notify: (m
         }
       }
       return bindings;
+    },
+    doubleShiftEnabled() {
+      return keys(actions.find(({ id }) => id === "goToFile")!).includes("DoubleShift");
     },
     mouseCommand(button: number): Command | undefined {
       const key = `Mouse${button + 1}`;

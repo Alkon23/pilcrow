@@ -547,6 +547,43 @@ dialog {
   padding: 24px;
 }
 dialog::backdrop { background: #15150e66; }
+#jump-dialog {
+  margin: 14dvh auto auto;
+  padding: 8px;
+  width: min(660px, 94vw);
+  max-height: 76dvh;
+  box-shadow: 0 12px 40px #0003;
+}
+#jump-dialog.symbols { margin: 0; width: min(480px, 94vw); }
+#jump-input {
+  width: 100%;
+  padding: 9px 12px;
+  font: inherit;
+  color: var(--text);
+  background: var(--control);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+}
+#jump-results { max-height: 50dvh; overflow-y: auto; }
+#jump-results:not(:empty) { margin-top: 6px; }
+#jump-results [role=option] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 5px;
+  white-space: pre;
+  cursor: pointer;
+}
+#jump-results [role=option]:hover { background: var(--control-hover); }
+#jump-results [aria-selected=true] { background: var(--selection); }
+#jump-results span { overflow: hidden; text-overflow: ellipsis; }
+#jump-results .detail { color: var(--muted); font-size: 12px; }
+#jump-results .filename { flex-shrink: 0; max-width: 70%; }
+#jump-results mark { background: transparent; color: var(--accent-text); font-weight: 600; }
+#jump-dialog.symbols #jump-results { font: 13px var(--code-font); }
+#jump-status:not(:empty) { padding: 7px 10px 1px; }
+#editor .symbol-link { color: var(--accent-text); text-decoration: underline; cursor: pointer; }
 dialog h1 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
 dialog small, .muted { display: block; color: var(--muted); }
 .toggle-row, .field { display: flex; gap: 12px; padding: 12px 0; }

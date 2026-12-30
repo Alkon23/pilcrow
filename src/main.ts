@@ -14,19 +14,22 @@ import { detectLanguage, getLanguage, isLanguage, languageChoices, type Language
 import { alignMarkdownTables } from "./features/langs/markdown/align-tables";
 import { attachCsvTable } from "./features/langs/csv/csv-table";
 import { attachThemeEditor } from "./features/customization/theme";
-import { createShortcuts } from "./features/customization/shortcuts";
+import { createShortcuts, listenForDoubleShift } from "./features/customization/shortcuts";
 import { attachTerminal } from "./features/terminal";
 import { attachContextMenu } from "./shared/context-menu";
 import { fileIcon } from "./shared/file-icon";
 import { attachMinimap } from "./features/minimap";
 import { attachSearchMarkers } from "./features/search-markers";
 import { createNavigation } from "./features/workspace/navigation";
+import { createJumpDialog } from "./features/workspace/jump-dialog";
+import { createFileSearch } from "./features/workspace/file-search";
+import { attachSymbolNavigation } from "./features/workspace/symbol-navigation";
 import { attachPreviewScroll } from "./features/langs/markdown/preview-scroll";
 import { attachFolderExplorer } from "./features/workspace/folder-explorer";
 import { attachImagePreview } from "./features/workspace/image-preview";
 import { attachGit } from "./features/git/git";
 import { attachLineMarkers } from "./features/git/line-markers";
-import { Workspace, displayPath, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type DocumentView, type LaunchPath, type SettingsChange, type Tab } from "./features/workspace/workspace";
+import { Workspace, displayPath, pathKey, editorFontSizeLimits, hasChanges, isIndentation, languageOf, type Choice, type DocumentView, type LaunchPath, type SettingsChange, type Tab } from "./features/workspace/workspace";
 import "@fontsource/manrope/latin-400.css";
 import "@fontsource/manrope/latin-600.css";
 import "@fontsource/dm-mono/latin-400.css";
@@ -146,6 +149,9 @@ function command(run: () => void): Command {
 }
 
 const shortcuts = createShortcuts({
+  goToFile: command(() => fileSearch.open()),
+  navigateSymbol: command(() => void symbols.navigate(false)),
+  findUsages: command(() => void symbols.navigate(true)),
   goBack: command(() => void navigation.go("back")),
   goForward: command(() => void navigation.go("forward")),
   newFile: command(() => byId("new").click()),
@@ -169,8 +175,15 @@ const lineMarkers = attachLineMarkers(view, highlight, minimap.refresh, async ch
   await gitPanel.toggleLineStage(change);
 });
 const previewScroll = attachPreviewScroll(view, preview, previewBody, editorPane);
-const workspace = new Workspace({ makeState, changed: render, notify, ask });
+const workspace = new Workspace({
+  makeState, changed: render, notify, ask,
+  savedAs: (path) => fileSearch.invalidatePath(path),
+});
 const navigation = createNavigation(view, workspace);
+const jumpDialog = createJumpDialog();
+const fileSearch = createFileSearch(workspace, jumpDialog, openSearchResult);
+const symbols = attachSymbolNavigation(view, workspace, jumpDialog, notify);
+let indexedFolders = workspace.folders;
 const searchMarkers = attachSearchMarkers(view);
 const imagePreview = attachImagePreview(imagePane, () => {
   const tab = workspace.active;
@@ -232,6 +245,7 @@ const folderExplorer = attachFolderExplorer(
       const name = await chooseFolderItemName(folder);
       if (name === null) return;
       const created = await invoke<{ path: string; parent: string }>("create_folder_item", { root, parent, name, folder });
+      fileSearch.invalidate(root);
       await folderExplorer.refresh(created.parent, parent);
       if (!folder) await workspace.openFiles([created.path]);
     }),
@@ -241,6 +255,7 @@ const folderExplorer = attachFolderExplorer(
       setBusy(true);
       try {
         const parent = await workspace.renameFolderItem(root, entry.path, entry.folder, name);
+        fileSearch.invalidate(root);
         await folderExplorer.refresh(parent);
       } finally {
         if (entry.folder) scheduleFileRefresh(null);
@@ -257,6 +272,7 @@ const folderExplorer = attachFolderExplorer(
       setBusy(true);
       try {
         const parent = await workspace.trashFolderItem(root, entry.path, entry.folder);
+        fileSearch.invalidate(root);
         await folderExplorer.refresh(parent);
       } finally {
         setBusy(false);
@@ -266,6 +282,31 @@ const folderExplorer = attachFolderExplorer(
 );
 
 const gitPanel = attachGit(workspace, () => folderExplorer.setVisible(false), notify, showStatus, lineMarkers.refresh);
+
+function openSearchResult(path: string, line?: number) {
+  if (gitPanel.visible) gitPanel.close();
+  void workspace.run(async () => {
+    const previous = workspace.active;
+    await workspace.openFiles([path]);
+    const tab = workspace.active;
+    if (!tab?.state || tab.entry.backing.kind !== "file" || pathKey(tab.entry.backing.path) !== pathKey(path)) return;
+    if (line !== undefined) {
+      if (csvTable.isOpen(tab)) byId("csv-toggle").click();
+      if (editorPane.hidden) {
+        tab.documentView = "text";
+        render();
+      }
+      const { doc } = view.state;
+      const anchor = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
+      view.dispatch({
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+        userEvent: previous === tab ? "select.navigation" : undefined,
+      });
+    }
+    if (!editorHost.hidden && !editorPane.hidden) view.focus();
+  });
+}
 
 function openInFolder(path: string) {
   void workspace.run(async () => {
@@ -417,7 +458,7 @@ function makeState(text: string): EditorState {
       EditorView.editorAttributes.compute(["selection"], (state) => ({
         class: state.selection.ranges.some((range) => !range.empty) ? "has-selection" : "",
       })),
-      history(),
+      history(), symbols.extension,
       shortcutMode.of(editorBindings),
       wrappingMode.of(workspace.config.lineWrapping ? EditorView.lineWrapping : []),
       completionMode.of(workspace.config.autocomplete ? completionExtensions : noCompletion),
@@ -440,6 +481,7 @@ function makeState(text: string): EditorState {
         }
         if (update.geometryChanged) previewScroll.refresh();
         if (update.docChanged) {
+          symbols.reset();
           workspace.edit(tab);
           updateTab(tab);
           queuePreview();
@@ -648,6 +690,11 @@ function updateIndentation() {
 
 function render() {
   navigation.switchTab();
+  symbols.invalidate();
+  if (indexedFolders !== workspace.folders) {
+    indexedFolders = workspace.folders;
+    fileSearch.invalidate();
+  }
   gitPanel.changed();
   updateEditorFont();
   renderTabs();
@@ -672,6 +719,8 @@ function render() {
   }
   editorPane.hidden = !showSource;
   if (reset) {
+    if (renderedTab?.state === view.state) symbols.clearLink();
+    symbols.reset();
     editorMenu.close(false);
     if (switched && renderedTab?.state === view.state) closeCompletion(view);
     renderedTab = next;
@@ -1091,6 +1140,10 @@ tabs.addEventListener("keydown", (event) => {
 });
 let leftAltDown = false;
 let rightAltDown = false;
+listenForDoubleShift(() => {
+  if (busy || document.querySelector("dialog[open]") || terminal.contains(document.activeElement)) return;
+  if (shortcuts.doubleShiftEnabled()) fileSearch.open();
+});
 function handleSideButton(event: MouseEvent) {
   const run = shortcuts.mouseCommand(event.button);
   if (!run || busy || document.querySelector("dialog[open]")) return;

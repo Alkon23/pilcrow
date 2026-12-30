@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod file_search;
 mod file_watch;
 mod files;
 mod fonts;
@@ -143,6 +144,8 @@ fn main() {
             files::resolve_folder,
             files::resolve_file_folder,
             files::list_folder,
+            file_search::scan_files,
+            file_search::cancel_scan,
             files::create_folder_item,
             files::rename_folder_item,
             files::show_in_file_explorer,

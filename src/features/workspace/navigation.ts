@@ -71,8 +71,11 @@ export function createNavigation(view: EditorView, workspace: Workspace) {
       return;
     }
     if (!update.selectionSet || update.startState.selection.eq(update.state.selection)) return;
-    const searchJump = update.transactions.some((tr) => tr.annotation(Transaction.userEvent) === "select.search");
-    if (searchJump || submittingLine) record(capture(tab, update.startState.selection));
+    const jumped = update.transactions.some((tr) => {
+      const event = tr.annotation(Transaction.userEvent);
+      return event === "select.search" || event === "select.navigation";
+    });
+    if (jumped || submittingLine) record(capture(tab, update.startState.selection));
   }
 
   async function restore(location: Location) {

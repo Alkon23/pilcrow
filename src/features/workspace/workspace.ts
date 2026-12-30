@@ -59,6 +59,7 @@ export type Tab = {
 export type Choice = { label: string; value: string; primary?: boolean };
 type Hooks = {
   makeState(text: string): EditorState;
+  savedAs(path: string): void;
   changed(): void;
   notify(message: string, error?: boolean): void;
   ask(title: string, detail: string, choices: Choice[]): Promise<string>;
@@ -754,6 +755,7 @@ export class Workspace {
       if (result.status === "changed") throw new Error("The destination changed again. Review it before retrying.");
     }
     if (choosePath) {
+      this.hooks.savedAs(path);
       const oldTab = { ...tab };
       const entry: Entry = { ...tab.entry, label: pathName(path), backing: { kind: "file", path } };
       // Commit the new tab reference before deleting the original draft or recovery copy.
