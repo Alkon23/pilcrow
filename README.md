@@ -1,8 +1,10 @@
-# pilcrow
+# Pilcrow
 
 Pilcrow is a minimal, tabbed desktop text editor for notes and code..
 
 **[Download the latest release](https://github.com/Alkon23/pilcrow/releases/latest)** — choose the installer for Windows 11 x64 or the AppImage for Linux x64. On Linux, make the AppImage executable before opening it.
+
+**[See full changelog](CHANGELOG.md)** - summary of all changes made to the application per release and upcoming changes
 
 ## Quick tour
 

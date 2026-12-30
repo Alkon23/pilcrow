@@ -7,6 +7,16 @@
 - Package with `npm run tauri -- build -- --locked` using Node 22, Rust stable with the x64 MSVC target, Visual Studio C++ Build Tools, a Windows SDK, and WebView2. The installer lands in `src-tauri/target/release/bundle/nsis/`. If Pilcrow is running from the build directory, use a separate `CARGO_TARGET_DIR` rather than stopping the user's session.
 - On the existing Windows dev machine, if Cargo or MSVC is missing from `PATH`, check for `%LOCALAPPDATA%\Temp\opencode\pilcrow-build\build.ps1`. This local helper configures the temporary toolchain; run it from the repo root if present. It is not part of the checkout.
 
+## Changelog
+
+Update [CHANGELOG.md](CHANGELOG.md) with every change. Keep `## Upcoming changes` first, even when empty.
+
+1. Before recording new work, compare `version` in `package.json` with the first version heading below `## Upcoming changes`.
+2. If they differ, rename the existing `## Upcoming changes` heading to `## <version>` using the version from `package.json`. Keep its entries under that heading and insert a fresh `## Upcoming changes` above it.
+3. Whether or not the version changed, record the new work under `## Upcoming changes`. Use concise bullets under `### Added`, `### Changed`, `### Fixed`, or `### Removed` as needed. Combine related changes and avoid duplicates.
+
+Keep releases newest first. Use version numbers only, without dates or a `v` prefix. Never guess the next version. Keep all earlier history through `1.0.0` together under `## 1.0.0`.
+
 ## Change boundaries
 
 - `src/main.ts` reuses one CodeMirror view, swapping in each tab's editor state from `src/features/workspace/workspace.ts`. Add keyboard commands through `src/features/customization/shortcuts.ts` so users can remap them; test Ctrl+Alt changes with left Alt and AltGr on Windows.
