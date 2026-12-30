@@ -10,6 +10,7 @@ type Directory = {
   key?: string;
   read(): Promise<void>;
   readForReveal(): Promise<void>;
+  reload(): void;
 };
 type Actions = {
   openFile(path: string): void;
@@ -98,6 +99,17 @@ export function attachFolderExplorer(
   pane.addEventListener("contextmenu", (event) => event.preventDefault());
   tree.addEventListener("scroll", () => menu.close(true));
 
+  function reloadProject(path: string) {
+    const root = roots.get(path);
+    if (!root) {
+      return;
+    }
+
+    for (const details of root.group.querySelectorAll("details")) {
+      directories.get(details)?.reload();
+    }
+  }
+
   function bindMenu(row: HTMLElement, entry: FolderEntry, root: string) {
     row.setAttribute("aria-haspopup", "menu");
     menu.bind(row, () => {
@@ -112,6 +124,9 @@ export function attachFolderExplorer(
       }
       items.push([entry.folder ? "Open in File Explorer" : "Show in File Explorer", () => actions.showInExplorer(entry.path)]);
       if (entry.folder) items.push(["Open in Terminal", () => actions.openInTerminal(entry.path)]);
+      if (entry.path === root) {
+        items.push(["Reload from disk", () => reloadProject(root)]);
+      }
       items.push(["Rename…", () => actions.renameItem(root, entry)]);
       if (entry.path === root) items.push(["Close Folder", () => actions.removeFolder(root)]);
       items.push(["Delete…", () => actions.deleteItem(root, entry)]);
@@ -149,6 +164,10 @@ export function attachFolderExplorer(
       path: entry.path,
       read,
       readForReveal: () => pending ?? read(),
+      reload() {
+        requested = false;
+        load();
+      },
     };
     directories.set(details, directory);
 
