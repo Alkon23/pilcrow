@@ -453,7 +453,7 @@ export class Workspace {
     }
   }
 
-  private findFile(path: string) {
+  findFile(path: string) {
     return this.tabs.find(({ entry: { backing } }) => backing.kind === "file" && pathKey(backing.path) === pathKey(path));
   }
 

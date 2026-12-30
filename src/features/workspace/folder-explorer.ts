@@ -14,6 +14,7 @@ type Directory = {
 };
 type Actions = {
   openFile(path: string): void;
+  keepFile(path: string): void;
   openInFolder(path: string): void;
   removeFolder(path: string): void;
   createItem(root: string, parent: string, folder: boolean): void;
@@ -142,7 +143,13 @@ export function attachFolderExplorer(
     button.dataset.pathKey = pathKey(entry.path);
     if (button.dataset.pathKey === activeFile) button.setAttribute("aria-current", "true");
     button.append(...entryLabel(entry));
-    button.onclick = () => actions.openFile(entry.path);
+    button.onclick = (event) => {
+      if (event.detail === 2) {
+        actions.keepFile(entry.path);
+        return;
+      }
+      actions.openFile(entry.path);
+    };
     bindMenu(button, entry, root);
     return button;
   }

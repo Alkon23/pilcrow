@@ -239,6 +239,13 @@ const folderExplorer = attachFolderExplorer(
   byId("folders"), byId("folders-divider"), byId("panel-bar"), byId<HTMLButtonElement>("folders-toggle"), byId("folder-tree"),
   {
     openFile: (path) => void workspace.run(() => workspace.openFiles([path])),
+    keepFile: (path) => void workspace.run(async () => {
+      const tab = workspace.findFile(path);
+      if (tab) {
+        workspace.keepTab(tab);
+        updateTab(tab);
+      }
+    }),
     openInFolder,
     removeFolder: (path) => void workspace.run(() => workspace.removeFolder(path)),
     createItem: (root, parent, folder) => void workspace.run(async () => {
