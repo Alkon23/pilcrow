@@ -61,7 +61,7 @@
 .git-branch[aria-current="true"] { font-weight: 600; color: var(--accent-text); }
 #git-menu { max-height: calc(100dvh - 8px); overflow: auto; }
 .git-visible #tabs .is-active { background: transparent; border-color: transparent; color: var(--muted); }
-.git-visible :is(#preview-toggle, #csv-toggle, #svg-views) { display: none; }
+.git-visible :is(#csv-toggle, #document-views) { display: none; }
 body:not(.git-visible) #git-status, .git-visible #git-status ~ * { display: none; }
 #git-status { max-width: 55%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #git-view, .git-review { display: flex; flex: 1; min-height: 0; flex-direction: column; }

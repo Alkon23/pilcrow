@@ -8,7 +8,7 @@ Pilcrow is a minimal, tabbed desktop text editor for notes and code..
 
 ### Markdown preview
 
-Open a `.md` file and select **Markdown Preview** to see how headings, lists, quotes, and tables render as you edit.
+Open a `.md` file and select **Split Screen** to see the rendered Markdown beside your edits. Choose **Full Preview** to read the document or **Full Text** to return to the source.
 
 ![Pilcrow showing Markdown source on the left and the rendered Field notes document on the right.](docs/screenshots/markdown-preview.png)
 

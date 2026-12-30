@@ -9,7 +9,7 @@ type Draft = { kind: "draft"; folder: string };
 type NamedFile = { kind: "file"; path: string };
 type Backing = Draft | NamedFile;
 type Entry = { id: string; label: string; language?: LanguageId; backing: Backing; raster?: true };
-export type SvgView = "text" | "split" | "preview";
+export type DocumentView = "text" | "split" | "preview";
 type TextFormat = {
   encoding: "utf8" | "utf8Bom" | "utf16Le" | "utf16Be";
   lineEnding: "lf" | "crlf" | "cr";
@@ -44,8 +44,7 @@ export type Tab = {
   temporary: boolean;
   state: EditorState | null;
   error: string | null;
-  preview: boolean;
-  svgView: SvgView;
+  documentView: DocumentView;
   image: RasterImage | null;
   revision: number;
   savedRevision: number;
@@ -143,7 +142,7 @@ function readSession(value: unknown): Session {
 
 function makeTab(entry: Entry): Tab {
   return {
-    entry, temporary: false, state: null, error: null, preview: false, svgView: "text", image: null,
+    entry, temporary: false, state: null, error: null, documentView: "text", image: null,
     revision: 0, savedRevision: 0, backupRevision: 0,
     fingerprint: null, format: defaultFormat, conflict: false,
   };

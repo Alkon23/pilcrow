@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 
 type Pane = "source" | "preview";
 
-export function attachPreviewScroll(view: EditorView, preview: HTMLElement, body: HTMLElement) {
+export function attachPreviewScroll(view: EditorView, preview: HTMLElement, body: HTMLElement, editorPane: HTMLElement) {
   const editor = view.scrollDOM;
   const panes = { source: editor, preview };
   const lastTop = { source: editor.scrollTop, preview: preview.scrollTop };
@@ -57,7 +57,7 @@ export function attachPreviewScroll(view: EditorView, preview: HTMLElement, body
     frame = undefined;
     const from = scrollFrom;
     scrollFrom = "source";
-    if (preview.hidden || !renderedDoc || renderedDoc !== view.state.doc) return;
+    if (editorPane.hidden || preview.hidden || !renderedDoc || renderedDoc !== view.state.doc) return;
     const to = from === "source" ? "preview" : "source";
     const target = panes[to];
     const previousTop = target.scrollTop;
@@ -68,7 +68,7 @@ export function attachPreviewScroll(view: EditorView, preview: HTMLElement, body
   }
 
   function refresh() {
-    if (!preview.hidden && renderedDoc && frame === undefined) frame = requestAnimationFrame(sync);
+    if (!editorPane.hidden && !preview.hidden && renderedDoc && frame === undefined) frame = requestAnimationFrame(sync);
   }
 
   function watchScroll(pane: Pane) {
@@ -77,7 +77,7 @@ export function attachPreviewScroll(view: EditorView, preview: HTMLElement, body
       const top = element.scrollTop;
       if (top === lastTop[pane]) return;
       lastTop[pane] = top;
-      if (preview.hidden || !renderedDoc || renderedDoc !== view.state.doc) return;
+      if (editorPane.hidden || preview.hidden || !renderedDoc || renderedDoc !== view.state.doc) return;
       scrollFrom = pane;
       // Wrapped lines can be remeasured after a jump. Keep the preview in
       // place while the editor corrects its scroll position for that layout.

@@ -71,9 +71,9 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
 .toolbar, .tabs-bar, .status { display: flex; align-items: center; gap: 8px; }
 .toolbar, .status { min-height: 34px; padding: 0 8px 0 12px; color: var(--muted); font-size: 12px; }
 .toolbar { gap: 4px; }
-.toolbar button, .icon-button, #preview-toggle, #csv-toggle { background: transparent; border-color: transparent; }
-.toolbar button, #preview-toggle, #csv-toggle { min-height: 26px; padding: 0 8px; }
-.toolbar button[aria-expanded="true"], :is(#preview-toggle, #csv-toggle)[aria-pressed="true"] { background: var(--selection); color: var(--text); }
+.toolbar button, .icon-button, #csv-toggle { background: transparent; border-color: transparent; }
+.toolbar button, #csv-toggle { min-height: 26px; padding: 0 8px; }
+.toolbar button[aria-expanded="true"], #csv-toggle[aria-pressed="true"] { background: var(--selection); color: var(--text); }
 .toolbar-dropdown { position: relative; }
 .toolbar-panel {
   position: absolute;
@@ -186,12 +186,12 @@ button.primary:not(:disabled):hover { background: var(--accent-hover); color: va
   background: var(--accent-text);
 }
 .icon-button { font-size: 20px; line-height: 1; padding-inline: 8px; }
-#preview-toggle, #csv-toggle { flex: 0 0 auto; margin-inline-start: auto; font-size: 12px; }
-#preview-toggle:not([hidden]) + #csv-toggle { margin-inline-start: 0; }
-#svg-views { display: flex; flex: 0 0 auto; gap: 2px; margin-inline-start: auto; }
-#svg-views button { display: grid; place-items: center; min-height: 26px; padding: 0 6px; }
-:is(#svg-views, #image-tools) button[aria-pressed="true"] { background: var(--selection); color: var(--text); }
-#svg-views svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+#csv-toggle { flex: 0 0 auto; margin-inline-start: auto; font-size: 12px; }
+#document-views { display: flex; flex: 0 0 auto; gap: 2px; margin-inline-start: auto; }
+#csv-toggle:not([hidden]) + #document-views { margin-inline-start: 0; }
+#document-views button { display: grid; place-items: center; min-height: 26px; padding: 0 6px; }
+:is(#document-views, #image-tools) button[aria-pressed="true"] { background: var(--selection); color: var(--text); }
+#document-views svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #workspace { display: flex; min-height: 0; overflow: hidden; background: var(--surface); }
 #panel-bar {
   flex: 0 0 38px;
