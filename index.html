@@ -55,15 +55,8 @@
         </div>
       </div>
     </header>
-    <nav class="tabs-bar" aria-label="Open documents">
-      <div id="tabs" role="tablist" aria-label="Documents"></div>
-      <div id="git-tab" class="tab-item" hidden>
-        <button class="tab-name" aria-controls="git-view" type="button">Git</button>
-        <button class="tab-close" aria-label="Close Git view" type="button"></button>
-      </div>
-      <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
-      <button id="csv-toggle" type="button" aria-controls="csv-pane" aria-pressed="false" hidden>Table</button>
-      <div id="document-views" role="group" aria-label="Document view" hidden>
+    <template id="document-views-template">
+      <div class="document-views" role="group" aria-label="Document view" hidden>
         <button class="icon-button" type="button" data-view="text" aria-controls="document-panes" aria-pressed="true" aria-label="Full Text" title="Full Text">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
         </button>
@@ -74,8 +67,8 @@
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1"/><path d="m4 17 5-4 3 2 4-5 5 5"/></svg>
         </button>
       </div>
-      <div id="tab-menu" class="toolbar-panel context-menu" role="menu" aria-label="Document actions" hidden></div>
-    </nav>
+    </template>
+    <div id="tab-menu" class="toolbar-panel context-menu" role="menu" aria-label="Document actions" hidden></div>
     <div id="editor-menu" class="toolbar-panel context-menu" role="menu" aria-label="Editor actions" hidden></div>
     <main id="workspace">
       <div id="panel-bar" role="group" aria-label="Workspace panels">
@@ -115,6 +108,15 @@
       <div id="git-divider" class="pane-divider" role="separator" aria-label="Resize Git sidebar" aria-controls="git-panel" aria-orientation="vertical" aria-valuemin="156" aria-valuemax="420" aria-valuenow="252" tabindex="0" hidden></div>
       <div id="git-menu" class="toolbar-panel context-menu" role="menu" aria-label="Git actions" hidden></div>
       <div id="document-area">
+        <nav class="tabs-bar" aria-label="Open documents">
+          <div id="tabs" role="tablist" aria-label="Documents"></div>
+          <div id="git-tab" class="tab-item" hidden>
+            <button class="tab-name" aria-controls="git-view" type="button">Git</button>
+            <button class="tab-close" aria-label="Close Git view" type="button"></button>
+          </div>
+          <button id="new-tab" class="icon-button" type="button" title="New tab (Ctrl+N)" aria-label="New tab">+</button>
+          <button id="csv-toggle" type="button" aria-controls="csv-pane" aria-pressed="false" hidden>Table</button>
+        </nav>
         <section id="git-view" aria-label="Git" hidden></section>
         <div id="document-panes" role="tabpanel" aria-label="Document">
           <div id="editor-pane">
@@ -160,27 +162,28 @@
               <button id="retry" type="button" hidden>Try again</button>
             </section>
           </div>
-          <div id="preview-divider" class="pane-divider" role="separator" aria-label="Resize Markdown preview" aria-controls="preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
-          <section id="preview" aria-label="Markdown preview" hidden>
-            <div id="preview-label" class="preview-label">Markdown preview</div>
-            <article id="preview-body"></article>
-            <div id="image-preview" hidden>
-              <div id="image-tools" role="group" aria-label="Image zoom" hidden>
-                <span id="image-dimensions" role="status"></span>
-                <button id="image-zoom-out" type="button" aria-controls="image-stage" aria-label="Zoom out" title="Zoom out">−</button>
-                <output id="image-zoom-level" aria-label="Zoom level">100%</output>
-                <button id="image-zoom-in" type="button" aria-controls="image-stage" aria-label="Zoom in" title="Zoom in">+</button>
-                <button id="image-fit" type="button" aria-controls="image-stage" aria-pressed="true">Fit</button>
-                <button id="image-actual" type="button" aria-controls="image-stage" aria-pressed="false">100%</button>
+        </div>
+        <template id="preview-template">
+          <div class="pane-divider preview-divider" role="separator" aria-label="Resize Markdown preview" aria-orientation="vertical" aria-valuemin="32" aria-valuemax="68" aria-valuenow="48" tabindex="0" hidden></div>
+          <section class="preview" aria-label="Markdown preview" tabindex="0" hidden>
+            <article class="preview-body"></article>
+            <div class="image-preview" hidden>
+              <div class="image-tools" role="group" aria-label="Image zoom" hidden>
+                <span class="image-dimensions" role="status"></span>
+                <button class="image-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+                <output class="image-zoom-level" aria-label="Zoom level">100%</output>
+                <button class="image-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+                <button class="image-fit" type="button" aria-pressed="true">Fit</button>
+                <button class="image-actual" type="button" aria-pressed="false">100%</button>
               </div>
-              <div id="image-stage" tabindex="0" aria-label="Image canvas"></div>
-              <div id="image-error" hidden>
-                <p id="image-error-message" role="status"></p>
-                <button id="image-retry" type="button" hidden>Try again</button>
+              <div class="image-stage" tabindex="0" aria-label="Image canvas"></div>
+              <div class="image-error" hidden>
+                <p class="image-error-message" role="status"></p>
+                <button class="image-retry" type="button" hidden>Try again</button>
               </div>
             </div>
           </section>
-        </div>
+        </template>
         <section id="terminal" aria-label="Terminal" hidden>
           <div id="terminal-divider" class="pane-divider" role="separator" aria-label="Resize terminal" aria-controls="terminal-sessions" aria-orientation="horizontal" tabindex="0"></div>
           <div class="terminal-bar">

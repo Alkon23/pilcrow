@@ -9,7 +9,7 @@ type Location = {
   scroll?: ReturnType<EditorView["scrollSnapshot"]>;
 };
 
-export function createNavigation(view: EditorView, workspace: Workspace) {
+export function createNavigation(currentView: () => EditorView, workspace: Workspace) {
   const back: Location[] = [];
   const forward: Location[] = [];
   let active: Tab | null = null;
@@ -17,7 +17,7 @@ export function createNavigation(view: EditorView, workspace: Workspace) {
   let submittingLine = false;
 
   // Go to Line dispatches an unannotated selection after the form submits.
-  view.dom.addEventListener("submit", (event) => {
+  document.addEventListener("submit", (event) => {
     if (!(event.target instanceof Element) || !event.target.closest(".cm-goto-line")) return;
     submittingLine = true;
     window.setTimeout(() => { submittingLine = false; }, 0);
@@ -29,7 +29,7 @@ export function createNavigation(view: EditorView, workspace: Workspace) {
       id,
       temporaryPath: tab.temporary && backing.kind === "file" ? backing.path : undefined,
       selection,
-      scroll: selection ? view.scrollSnapshot() : undefined,
+      scroll: selection ? currentView().scrollSnapshot() : undefined,
     };
   }
 
@@ -94,6 +94,7 @@ export function createNavigation(view: EditorView, workspace: Workspace) {
     if (!tab.state || !location.selection) return true;
 
     const { selection } = location;
+    const view = currentView();
     const length = view.state.doc.length;
     const valid = selection.ranges.every(({ to }) => to <= length);
     view.dispatch({

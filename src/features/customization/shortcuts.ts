@@ -8,6 +8,7 @@ type Binding = { key: string; scope: string; run: Command; preventDefault?: bool
 type Action = { id: string; label: string; bindings: Binding[] };
 type Overrides = Record<string, string[]>;
 type AppActions = Record<
+  "splitRight" | "splitDown" | "focusOtherEditor" | "closeSplit" |
   "goBack" | "goForward" | "goToFile" | "navigateSymbol" | "findUsages" |
   "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" |
   "insertIndentation" | "reindentDocument" | "findInCsv" | "pasteInTerminal" |
@@ -90,6 +91,8 @@ const actionLabels: Record<string, string> = {
   newFile: "New document", openFile: "Open files", saveFile: "Save", saveAs: "Save as",
   closeTab: "Close document tab", nextTab: "Next tab", previousTab: "Previous tab",
   tabRight: "Focus tab to the right", tabLeft: "Focus tab to the left",
+  splitRight: "Split right", splitDown: "Split down",
+  focusOtherEditor: "Focus other editor", closeSplit: "Close editor group and all its tabs",
   insertIndentation: "Insert indentation", openSearchPanel: "Find / Replace",
   selectNextOccurrence: "Select next occurrence", copyLineDown: "Duplicate lines below",
   findInputNext: "Find next from the Find field", findInputPrevious: "Find previous from the Find field",
@@ -147,6 +150,7 @@ function createActions(app: AppActions): Action[] {
   }
 
   const appKeys = {
+    splitRight: "Ctrl+\\", splitDown: "Ctrl+Shift+\\", focusOtherEditor: "F6", closeSplit: "Shift+F6",
     newFile: "Ctrl+N", openFile: "Ctrl+O", saveFile: "Ctrl+S", saveAs: "Ctrl+Shift+S",
     closeTab: "Ctrl+W", nextTab: "Ctrl+Tab", previousTab: "Ctrl+Shift+Tab",
   } as const;

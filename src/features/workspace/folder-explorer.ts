@@ -146,10 +146,11 @@ export function attachFolderExplorer(
     button.onclick = (event) => {
       if (event.detail === 2) {
         actions.keepFile(entry.path);
-        return;
+      } else {
+        actions.openFile(entry.path);
       }
-      actions.openFile(entry.path);
     };
+    button.ondblclick = () => actions.keepFile(entry.path);
     bindMenu(button, entry, root);
     return button;
   }

@@ -318,8 +318,11 @@ export function attachGit(workspace: Workspace, hideFolders: () => void, notify:
       const fullPath = `${repo.root.replace(/\/$/, "")}/${path}`;
       void workspace.run(async () => {
         await workspace.openFiles([fullPath]);
-        const backing = workspace.active?.entry.backing;
-        if (backing?.kind === "file" && pathKey(backing.path) === pathKey(fullPath)) display(false);
+        const tab = workspace.findFile(fullPath);
+        if (tab && tab === workspace.active) {
+          workspace.keepFile(fullPath);
+          display(false);
+        }
       });
     };
     const diff = () => {

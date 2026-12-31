@@ -4,6 +4,7 @@ import { EditorSelection, type EditorState } from "@codemirror/state";
 import { detectLanguage, isLanguage, type LanguageId } from "../langs/languages";
 
 import { isRasterPath, readRasterImage, type RasterImage } from "./raster-image";
+import { groups, moveTab, removeGroup, removeTab, restoreLayout, type Edge, type Group, type Layout } from "./editor-layout";
 
 type Draft = { kind: "draft"; folder: string };
 type NamedFile = { kind: "file"; path: string };
@@ -18,7 +19,16 @@ type Recovery = { path: string; renamedPath?: string; text: string; format: Text
 type OpenedText = Recovery & { fingerprint: string };
 type WriteResult = { status: "saved"; fingerprint: string } | { status: "changed" };
 export type LaunchPath = { kind: "file" | "folder"; path: string };
-type Session = { version: 1; tabs: Entry[]; activeId: string | null; folders: readonly string[] };
+export type SplitDirection = "right" | "down";
+type SplitLayout = { direction: SplitDirection; share: number; activeSecond: boolean };
+type Session = {
+  version: 1;
+  tabs: Entry[];
+  activeId: string | null;
+  folders: readonly string[];
+  split?: SplitLayout & { otherId: string };
+  layout?: unknown;
+};
 export type Indentation = "tab" | "2" | "4";
 export const editorFontSizeLimits = { min: 8, max: 48 };
 export type Config = {
@@ -138,7 +148,19 @@ function readSession(value: unknown): Session {
     if (typeof path !== "string" || !path.trim() || folders.has(pathKey(path))) continue;
     folders.set(pathKey(path), path);
   }
-  return { version: 1, tabs, folders: [...folders.values()], activeId: typeof data.activeId === "string" ? data.activeId : null };
+  const session: Session = {
+    layout: data.layout,
+    version: 1, tabs, folders: [...folders.values()],
+    activeId: typeof data.activeId === "string" ? data.activeId : null,
+  };
+  const { direction, share, activeSecond, otherId } = record(data.split);
+  if ((direction === "right" || direction === "down") && typeof otherId === "string" && otherId !== session.activeId) {
+    session.split = {
+      direction, otherId, activeSecond: activeSecond === true,
+      share: typeof share === "number" && share >= 20 && share <= 80 ? share : 50,
+    };
+  }
+  return session;
 }
 
 function makeTab(entry: Entry): Tab {
@@ -178,6 +200,28 @@ export class Workspace {
   tabs: Tab[] = [];
   recentDocuments: readonly string[] = [];
   active: Tab | null = null;
+  layout: Layout = { ids: [], selected: null };
+
+  get groups() {
+    return groups(this.layout);
+  }
+
+  get focusedGroup() {
+    return this.groupFor(this.active) ?? this.groups[0];
+  }
+
+  groupFor(tab: Tab | null) {
+    return this.groups.find((group) => tab && group.ids.includes(tab.entry.id));
+  }
+
+  selectedTab(group: Group) {
+    return this.tabs.find((tab) => tab.entry.id === group.selected) ?? null;
+  }
+
+  private syncTabOrder() {
+    const tabsById = new Map(this.tabs.map((tab) => [tab.entry.id, tab]));
+    this.tabs = this.groups.flatMap((group) => group.ids.map((id) => tabsById.get(id)!));
+  }
   config: Config = { ...defaultConfig };
   private queue = Promise.resolve();
   private pendingEditorFontSize: number | undefined;
@@ -206,6 +250,18 @@ export class Workspace {
     this.tabs = session.tabs.map(makeTab);
     this.folders = session.folders;
     this.active = this.tabs.find((tab) => tab.entry.id === session.activeId) ?? this.tabs[0] ?? null;
+    const ids = this.tabs.map((tab) => tab.entry.id);
+    this.layout = restoreLayout(session.layout, ids, this.active?.entry.id ?? null);
+    if (!session.layout && session.split && this.active && ids.includes(session.split.otherId)) {
+      const { otherId, direction, share, activeSecond } = session.split;
+      const before = direction === "right" ? "left" : "up";
+      this.layout = moveTab(this.layout, otherId, this.focusedGroup, 0, activeSecond ? before : direction);
+      if ("share" in this.layout) {
+        this.layout.share = share;
+      }
+    }
+    this.syncTabOrder();
+    await this.loadVisibleTabs();
     this.hooks.changed();
     const paths = await launchPaths;
     if (paths.length && this.canWriteSession) await this.openLaunchPaths(paths);
@@ -218,19 +274,38 @@ export class Workspace {
 
   private persist(entries = this.tabs.map(({ entry }) => entry), active = this.active, folders = this.folders) {
     if (!this.canWriteSession) throw new Error("The existing session cannot be replaced. Check ~/.pilcrow/session.json.");
-    const temporaryId = this.tabs.find((tab) => tab.temporary)?.entry.id;
-    const tabs = entries.filter((entry) => entry.id !== temporaryId);
-    const activeId = active?.temporary ? tabs[0]?.id ?? null : active?.entry.id ?? null;
-    const data: Session = { version: 1, tabs, activeId, folders };
+    const temporary = new Set(this.tabs.filter((tab) => tab.temporary).map((tab) => tab.entry.id));
+    const tabs = entries.filter((entry) => !temporary.has(entry.id));
+    const ids = tabs.map((entry) => entry.id);
+    const fallback = this.focusedGroup.ids.find((id) => ids.includes(id)) ?? ids[0] ?? null;
+    const activeId = active && !active.temporary ? active.entry.id : fallback;
+    let source = this.layout;
+    if (active && !this.tabs.includes(active)) {
+      // Include a pending draft without exposing it to the UI before the write succeeds.
+      const position = this.groups.indexOf(this.focusedGroup);
+      source = structuredClone(this.layout);
+      groups(source)[position].ids.push(active.entry.id);
+    }
+    const layout = restoreLayout(source, ids, activeId);
+    const data: Session = { version: 1, tabs, activeId, folders, layout };
     return invoke("save_workspace", { kind: "session", data });
   }
 
-  private openTemporary(tab: Tab): void {
-    const index = this.tabs.findIndex((item) => item.temporary);
+  private openTab(tab: Tab): void {
+    const group = this.focusedGroup;
+    const index = this.tabs.findIndex((item) => item.temporary && group.ids.includes(item.entry.id));
     tab.temporary = true;
-    if (index === -1) this.tabs.push(tab);
-    else this.tabs[index] = tab;
+    if (index === -1) {
+      this.tabs.push(tab);
+      group.ids.push(tab.entry.id);
+    } else {
+      const previous = this.tabs[index];
+      group.ids[group.ids.indexOf(previous.entry.id)] = tab.entry.id;
+      this.tabs[index] = tab;
+    }
+    group.selected = tab.entry.id;
     this.active = tab;
+    this.syncTabOrder();
     this.hooks.changed();
   }
 
@@ -238,6 +313,14 @@ export class Workspace {
     if (!tab.temporary || !this.tabs.includes(tab)) return;
     tab.temporary = false;
     void this.run(() => this.persist());
+  }
+
+  keepFile(path: string): void {
+    const tab = this.findFile(path);
+    if (tab?.temporary) {
+      this.keepTab(tab);
+      this.hooks.changed();
+    }
   }
 
   async newDraft(): Promise<void> {
@@ -251,9 +334,13 @@ export class Workspace {
     });
     tab.state = this.hooks.makeState("");
     await draft(tab, "write", "");
+    const group = this.focusedGroup;
     await this.persist([...this.tabs.map(({ entry }) => entry), tab.entry], tab);
+    group.ids.push(tab.entry.id);
+    group.selected = tab.entry.id;
     this.tabs.push(tab);
     this.active = tab;
+    this.syncTabOrder();
     this.hooks.changed();
   }
 
@@ -384,6 +471,10 @@ export class Workspace {
     }
     this.tabs = remaining;
     this.active = next;
+    for (const tab of removed) {
+      this.layout = removeTab(this.layout, tab.entry.id);
+    }
+    this.focusedGroup.selected = next?.entry.id ?? null;
     this.folders = folders;
     try {
       await this.persist();
@@ -394,7 +485,7 @@ export class Workspace {
       this.hooks.notify(`Moved to the Recycle Bin, but could not save the session: ${error}`, true);
     }
     this.hooks.changed();
-    if (next && !next.error) await this.loadTab(next);
+    await this.loadVisibleTabs();
     return result.parent;
   }
 
@@ -421,7 +512,7 @@ export class Workspace {
           const tab = makeTab({
             id: crypto.randomUUID(), label: pathName(path), backing: { kind: "file", path }, raster: true,
           });
-          this.openTemporary(tab);
+          this.openTab(tab);
           await this.loadTab(tab);
           if (tab.image) await this.rememberDocument(path);
           continue;
@@ -431,7 +522,7 @@ export class Workspace {
           id: crypto.randomUUID(), label: pathName(file.path), backing: { kind: "file", path: file.path },
         });
         this.setContents(tab, file);
-        this.openTemporary(tab);
+        this.openTab(tab);
         await this.rememberDocument(file.path);
       } catch (error) {
         this.hooks.notify(String(error), true);
@@ -457,9 +548,132 @@ export class Workspace {
     return this.tabs.find(({ entry: { backing } }) => backing.kind === "file" && pathKey(backing.path) === pathKey(path));
   }
 
+  saveLayout(): void {
+    void this.run(() => this.persist());
+  }
+
+  async splitEditor(direction: SplitDirection, target: Tab | null): Promise<void> {
+    if (!target || target.entry.raster) {
+      return;
+    }
+    const group = this.groupFor(target);
+    if (!group) {
+      return;
+    }
+    if (group.ids.length === 1) {
+      this.focusGroup(group);
+      await this.newDraft();
+    }
+    await this.placeTab(target, group, 0, direction);
+  }
+
+  async placeTab(tab: Tab, target: Group, index: number, edge?: Edge) {
+    if (!this.tabs.includes(tab) || !this.groups.includes(target)) {
+      return;
+    }
+    if (edge && (tab.entry.raster || (target.ids.length === 1 && this.groupFor(tab) === target))) {
+      return;
+    }
+    this.keepTab(tab);
+    this.layout = moveTab(this.layout, tab.entry.id, target, index, edge);
+    this.active = tab;
+    this.focusedGroup.selected = tab.entry.id;
+    this.syncTabOrder();
+    this.hooks.changed();
+    await this.loadVisibleTabs();
+    await this.persist();
+  }
+
+  private async loadVisibleTabs() {
+    for (const group of this.groups) {
+      const tab = this.selectedTab(group);
+      if (tab && !tab.error && !tab.state && !tab.image) {
+        await this.loadTab(tab);
+      }
+    }
+  }
+
+  async closeSplit(group: Group): Promise<void> {
+    const leaves = this.groups;
+    const index = leaves.indexOf(group);
+    if (leaves.length < 2 || index < 0) {
+      return;
+    }
+    const ids = new Set(group.ids);
+    const closing = this.tabs.filter((tab) => ids.has(tab.entry.id));
+    // Restored background tabs may have drafts or recovery copies that haven't been loaded yet.
+    for (const tab of closing) {
+      if (!tab.entry.raster && !tab.error) {
+        await this.loadTab(tab);
+      }
+    }
+    if (!(await this.confirmGroupClose(closing))) {
+      return;
+    }
+
+    const remaining = this.tabs.filter((tab) => !ids.has(tab.entry.id));
+    const neighbor = leaves[index + 1] ?? leaves[index - 1];
+    const next = group === this.focusedGroup ? this.selectedTab(neighbor) : this.active;
+    // Commit once, before deleting any recovery data or changing the visible layout.
+    await this.persist(remaining.map((tab) => tab.entry), next);
+    this.layout = removeGroup(this.layout, group);
+    this.tabs = remaining;
+    this.active = next;
+    for (const tab of closing) {
+      await this.cleanupClosedTab(tab);
+    }
+    this.hooks.changed();
+  }
+
+  private async confirmGroupClose(closing: Tab[]): Promise<boolean> {
+    const changed = closing.filter(hasChanges);
+    if (!changed.length) {
+      return true;
+    }
+    for (const tab of changed) {
+      await this.backup(tab);
+    }
+    const names = changed.map((tab) => tab.entry.label).join(", ");
+    const choice = await this.hooks.ask(
+      "Close editor group?",
+      `Save changes to ${names} before closing all tabs in this group?`,
+      [
+        { label: "Cancel", value: "cancel" },
+        { label: "Discard All", value: "discard" },
+        { label: "Save All", value: "save", primary: true },
+      ],
+    );
+    if (choice !== "save") {
+      return choice === "discard";
+    }
+    for (const tab of changed) {
+      if (!(await this.saveTab(tab))) {
+        return false;
+      }
+    }
+    return !closing.some(hasChanges);
+  }
+
+  focusOtherEditor(): void {
+    const leaves = this.groups;
+    const index = leaves.indexOf(this.focusedGroup);
+    this.focusGroup(leaves[(index + 1) % leaves.length]);
+  }
+
+  focusGroup(group: Group): void {
+    const tab = this.selectedTab(group);
+    if (!tab || tab === this.active || !this.groups.includes(group)) {
+      return;
+    }
+    this.active = tab;
+    this.hooks.changed();
+    this.saveLayout();
+  }
+
   async select(tab: Tab): Promise<void> {
     if (!this.tabs.includes(tab)) return;
     this.active = tab;
+    this.focusedGroup.selected = tab.entry.id;
     this.hooks.changed();
     if (!tab.error) await this.loadTab(tab);
     await this.persist();
@@ -797,16 +1011,28 @@ export class Workspace {
       if (choice === "save" && (!(await this.saveTab(tab)) || hasChanges(tab))) return;
     }
     const remaining = this.tabs.filter((item) => item !== tab);
-    const index = this.tabs.indexOf(tab);
-    const next = this.active === tab ? remaining[index] ?? remaining[index - 1] ?? null : this.active;
+    const group = this.focusedGroup;
+    const index = group.ids.indexOf(tab.entry.id);
+    const neighbor = group.ids[index + 1] ?? group.ids[index - 1];
+    const other = this.groups.find((leaf) => leaf !== group);
+    const adjacent = remaining.find((item) => item.entry.id === neighbor);
+    const replacement = adjacent ?? (other ? this.selectedTab(other) : null);
+    const next = this.active === tab ? replacement : this.active;
     await this.persist(remaining.map(({ entry }) => entry), next);
-    window.clearTimeout(tab.backupTimer);
-    window.clearTimeout(tab.autoSaveTimer);
     this.tabs = remaining;
     this.active = next;
-    if (tab.state) await this.removeRecord(tab);
+    this.layout = removeTab(this.layout, tab.entry.id);
+    await this.cleanupClosedTab(tab);
     this.hooks.changed();
-    if (next && !next.error) await this.loadTab(next);
+    await this.loadVisibleTabs();
+  }
+
+  private async cleanupClosedTab(tab: Tab): Promise<void> {
+    window.clearTimeout(tab.backupTimer);
+    window.clearTimeout(tab.autoSaveTimer);
+    if (tab.state) {
+      await this.removeRecord(tab);
+    }
   }
 
   private async removeRecord(tab: Tab): Promise<void> {

@@ -5,17 +5,17 @@ import type { Tab } from "./workspace";
 const zoomStep = 1.25;
 
 export function attachImagePreview(root: HTMLElement, retryImage: () => void) {
-  const stage = root.querySelector<HTMLElement>("#image-stage")!;
-  const tools = root.querySelector<HTMLElement>("#image-tools")!;
-  const dimensions = root.querySelector<HTMLElement>("#image-dimensions")!;
-  const zoomLevel = root.querySelector<HTMLOutputElement>("#image-zoom-level")!;
-  const zoomOut = root.querySelector<HTMLButtonElement>("#image-zoom-out")!;
-  const zoomIn = root.querySelector<HTMLButtonElement>("#image-zoom-in")!;
-  const fit = root.querySelector<HTMLButtonElement>("#image-fit")!;
-  const actual = root.querySelector<HTMLButtonElement>("#image-actual")!;
-  const error = root.querySelector<HTMLElement>("#image-error")!;
-  const errorMessage = root.querySelector<HTMLElement>("#image-error-message")!;
-  const retry = root.querySelector<HTMLButtonElement>("#image-retry")!;
+  const stage = root.querySelector<HTMLElement>(".image-stage")!;
+  const tools = root.querySelector<HTMLElement>(".image-tools")!;
+  const dimensions = root.querySelector<HTMLElement>(".image-dimensions")!;
+  const zoomLevel = root.querySelector<HTMLOutputElement>(".image-zoom-level")!;
+  const zoomOut = root.querySelector<HTMLButtonElement>(".image-zoom-out")!;
+  const zoomIn = root.querySelector<HTMLButtonElement>(".image-zoom-in")!;
+  const fit = root.querySelector<HTMLButtonElement>(".image-fit")!;
+  const actual = root.querySelector<HTMLButtonElement>(".image-actual")!;
+  const error = root.querySelector<HTMLElement>(".image-error")!;
+  const errorMessage = root.querySelector<HTMLElement>(".image-error-message")!;
+  const retry = root.querySelector<HTMLButtonElement>(".image-retry")!;
   let content: RasterImage | Text | undefined;
   let url: string | undefined;
   let timer: number | undefined;

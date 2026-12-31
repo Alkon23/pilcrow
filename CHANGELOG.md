@@ -4,14 +4,20 @@
 
 ### Added
 
-- Single-click a file to preview it in a temporary tab or double-click to keep it open.
+- Split a tab to the right or below to move it into a new, resizable editor group. Each group has its own temporary tab, and the layout restores on startup.
+- Drag tabs to reorder them, move them between groups, or preview a new split. Closing a group closes all its tabs and prompts before discarding unsaved changes.
+- Single-click a file to preview it. Double-click the file or its temporary tab to keep it open, including files opened from the Git sidebar.
 - Jump to a file by name or to a symbol in the current file, and navigate back and forward through recent locations.
 - Locate search matches using markers.
 - Reload an open file from disk.
-- Choose a Markdown preview mode using the new preview buttons.
 - Drag files between the Staged, Unstaged, and Ignored groups in the Git sidebar.
 - Toggle bold (Ctrl+B), italic (Ctrl+I), or strikethrough (Ctrl+T) on Markdown selections.
 - Wrap selected text by typing an opening bracket, parenthesis, brace, angle bracket, quote, or backtick.
+
+### Changed
+
+- The tab bar starts after the workspace sidebar in both single and split layouts.
+- Switch between source, split, and full preview with floating controls that stay clear of each panel’s minimap.
 
 ### Removed
 
