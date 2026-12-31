@@ -10,6 +10,12 @@
 - Reload an open file from disk.
 - Choose a Markdown preview mode using the new preview buttons.
 - Drag files between the Staged, Unstaged, and Ignored groups in the Git sidebar.
+- Toggle bold (Ctrl+B), italic (Ctrl+I), or strikethrough (Ctrl+T) on Markdown selections.
+- Wrap selected text by typing an opening bracket, parenthesis, brace, angle bracket, quote, or backtick.
+
+### Removed
+
+- Removed the Select parent syntax shortcut to free Ctrl+I for Markdown italic.
 
 ## 1.5.2
 

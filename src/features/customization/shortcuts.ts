@@ -9,7 +9,9 @@ type Action = { id: string; label: string; bindings: Binding[] };
 type Overrides = Record<string, string[]>;
 type AppActions = Record<
   "goBack" | "goForward" | "goToFile" | "navigateSymbol" | "findUsages" |
-  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" | "insertIndentation" | "reindentDocument" | "findInCsv" | "pasteInTerminal",
+  "newFile" | "openFile" | "saveFile" | "saveAs" | "closeTab" | "nextTab" | "previousTab" | "tabRight" | "tabLeft" |
+  "insertIndentation" | "reindentDocument" | "findInCsv" | "pasteInTerminal" |
+  "markdownBold" | "markdownItalic" | "markdownStrikethrough",
   Command
 >;
 
@@ -71,6 +73,9 @@ const completionActions = [
 const editorKeys: Partial<Record<string, string>> = {
   navigateSymbol: "F12",
   findUsages: "Shift+F12",
+  markdownBold: "Ctrl+B",
+  markdownItalic: "Ctrl+I",
+  markdownStrikethrough: "Ctrl+T",
   copyLineDown: "Ctrl+D",
   copyLineUp: "Ctrl+Shift+D",
   deleteLine: "Ctrl+Shift+Delete",
@@ -154,7 +159,10 @@ function createActions(app: AppActions): Action[] {
     }
   }
   add("goToFile", { key: "DoubleShift", run: app.goToFile, scope: "application" });
-  for (const id of ["navigateSymbol", "findUsages"] as const) {
+  const editorActions = [
+    "navigateSymbol", "findUsages", "markdownBold", "markdownItalic", "markdownStrikethrough",
+  ] as const;
+  for (const id of editorActions) {
     add(id, { key: editorKeys[id]!, run: app[id], scope: "editor" });
   }
   add("tabLeft", { key: "ArrowLeft", run: app.tabLeft, scope: "tabs" });
@@ -176,7 +184,9 @@ function createActions(app: AppActions): Action[] {
     if (!key) continue;
     const scope = entry.scope ?? "editor";
     for (const [run, original] of [[entry.run, key], [entry.shift, `Shift-${key}`]] as const) {
-      if (!run) continue;
+      if (!run || run === commands.selectParentSyntax) {
+        continue;
+      }
       const id = names.get(run);
       if (!id) throw new Error("An editor shortcut is missing a command name.");
       const preferredKey = editorKeys[id];

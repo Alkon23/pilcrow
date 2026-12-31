@@ -20,6 +20,7 @@ import { attachContextMenu } from "./shared/context-menu";
 import { fileIcon } from "./shared/file-icon";
 import { attachMinimap } from "./features/minimap";
 import { attachSearchMarkers } from "./features/search-markers";
+import { wrapSelection, wrapTypedDelimiters, type MarkdownMarker } from "./features/selection-wrapping";
 import { createNavigation } from "./features/workspace/navigation";
 import { createJumpDialog } from "./features/workspace/jump-dialog";
 import { createFileSearch } from "./features/workspace/file-search";
@@ -148,6 +149,15 @@ function command(run: () => void): Command {
   return () => { run(); return true; };
 }
 
+function toggleMarkdownSelection(marker: MarkdownMarker): Command {
+  return (editor) => {
+    if (!renderedTab || languageOf(renderedTab) !== "markdown") {
+      return false;
+    }
+    return wrapSelection(editor, { marker });
+  };
+}
+
 const shortcuts = createShortcuts({
   goToFile: command(() => fileSearch.open()),
   navigateSymbol: command(() => void symbols.navigate(false)),
@@ -165,6 +175,9 @@ const shortcuts = createShortcuts({
   tabLeft: command(() => cycleTabs(-1, true)),
   insertIndentation,
   reindentDocument,
+  markdownBold: toggleMarkdownSelection("**"),
+  markdownItalic: toggleMarkdownSelection("*"),
+  markdownStrikethrough: toggleMarkdownSelection("~~"),
   findInCsv: command(() => csvTable.focusSearch()),
   pasteInTerminal: command(() => void terminalPanel.paste()),
 }, refreshShortcuts, notify);
@@ -467,6 +480,7 @@ function makeState(text: string): EditorState {
       })),
       history(), symbols.extension,
       shortcutMode.of(editorBindings),
+      wrapTypedDelimiters,
       wrappingMode.of(workspace.config.lineWrapping ? EditorView.lineWrapping : []),
       completionMode.of(workspace.config.autocomplete ? completionExtensions : noCompletion),
       syntaxHighlighting(highlight),
